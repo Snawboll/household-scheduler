@@ -271,3 +271,16 @@ async def test_card_is_served(hass, fakes, hass_client):  # BR-UI-01
     resp = await client.get("/clayr/clayr-card.js")
     assert resp.status == 200
     assert "clayr-card" in await resp.text()
+
+
+async def test_first_read_waits_for_home_assistant_to_start(hass, fakes):  # BR-READ-02
+    from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
+    from homeassistant.core import CoreState
+
+    hass.set_state(CoreState.starting)
+    await _setup(hass)
+    assert "calendar.get_events" not in fakes.calls
+    hass.set_state(CoreState.running)
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+    await hass.async_block_till_done()
+    assert "calendar.get_events" in fakes.calls

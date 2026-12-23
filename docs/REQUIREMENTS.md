@@ -10,7 +10,7 @@ Each ID is either referenced by a test (in `tests/`) or listed in `tests/test_tr
 | ID | Requirement |
 |---|---|
 | BR-READ-01 | Clayr only reads. It uses entities, their attributes and read-only actions (`calendar.get_events`, `todo.get_items`, `weather.get_forecasts`), imports no code from another integration and calls no action that changes anything. The card's Done and Snooze buttons (BR-UI-09) are the only way anything changes, and they call the jobs integration's own actions. |
-| BR-READ-02 | Calendars, to-do lists and the forecast are read when Clayr starts, every 5 minutes, at local midnight, and about a second after a chosen calendar, to-do list or weather entity changes. Jobs, sessions and people are read from their states each time a day is built, and a change to any of them sends new days to the card and the sensor within a fraction of a second. |
+| BR-READ-02 | Calendars, to-do lists and the forecast are read when Clayr starts (once Home Assistant has finished starting, when it's starting), every 5 minutes, at local midnight, and about a second after a chosen calendar, to-do list or weather entity changes. Jobs, sessions and people are read from their states each time a day is built, and a change to any of them sends new days to the card and the sensor within a fraction of a second. |
 | BR-READ-03 | A source that fails or isn't there (its action missing, an error) is left out and logged as a warning; everything else still shows. |
 
 ## Setup (BR-SET)

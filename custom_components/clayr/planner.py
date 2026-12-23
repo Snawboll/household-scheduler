@@ -13,8 +13,8 @@ import logging
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import EVENT_STATE_CHANGED
-from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
+from homeassistant.const import EVENT_HOMEASSISTANT_STARTED, EVENT_STATE_CHANGED
+from homeassistant.core import CALLBACK_TYPE, CoreState, Event, HomeAssistant, callback
 from homeassistant.helpers.event import async_call_later, async_track_time_change, async_track_time_interval
 from homeassistant.util import dt as dt_util
 
@@ -72,7 +72,12 @@ class Planner:
     # ------------------------------------------------------------ lifecycle
 
     async def async_start(self) -> None:
-        await self.async_refresh_sources()
+        # BR-READ-02: at Home Assistant's start the calendars and forecast aren't ready yet,
+        # so the first read waits until it has started.
+        if self.hass.state is CoreState.running:
+            await self.async_refresh_sources()
+        else:
+            self._unsubs.append(self.hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STARTED, self._interval_refresh))
         self._unsubs.append(async_track_time_interval(
             self.hass, self._interval_refresh, timedelta(minutes=REFRESH_MINUTES)
         ))
@@ -154,7 +159,7 @@ class Planner:
 
     async def async_days(self, start: date | None = None, count: int = model.DAYS) -> list[dict[str, Any]]:
         today = dt_util.now().date()
-        if self._loaded_for != today:
+        if self._loaded_for != today and self.hass.state is CoreState.running:
             await self.async_refresh_sources()
         return self.days(start, count)
 
