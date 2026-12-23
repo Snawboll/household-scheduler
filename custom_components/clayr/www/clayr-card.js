@@ -15,7 +15,7 @@
  * `customElements.get("clayr-card").logic` for tests/e2e/logic.js.
  */
 
-const VERSION = "0.1.0";
+const VERSION = "0.1.1";
 const DOMAIN = "clayr";
 const FILTER_KEY = "clayr-card:filter"; // BR-UI-05: per browser
 const HEADS_UP_MAX = 5; // BR-UI-04

@@ -177,8 +177,8 @@ def weather_from_response(raw: Iterable[dict[str, Any]], tz: tzinfo) -> dict[dat
 def job_days(job: dict[str, Any], today: date, last: date) -> list[tuple[date, bool]]:
     """The days in [today, last] a job shows on, each with whether it's worked out ("about").
 
-    BR-JOB-02: a job goes on a day only if it's routine or scheduled (it has a due
-    date, or repeats). Jobs with neither aren't on any day.
+    BR-JOB-02: a job goes on a day only if it's routine, scheduled (it has a due
+    date, or repeats) or needed now (needed or in progress). Others aren't on any day.
     BR-JOB-04: overdue, due, in-progress and needed jobs show on today (a needed job
     with a later due date shows on that date); other jobs show on their due date.
     BR-JOB-05: a recurring job's later repeats come every `every_days` after it,
@@ -187,7 +187,7 @@ def job_days(job: dict[str, Any], today: date, last: date) -> list[tuple[date, b
     status, due, every = job["status"], job["next_due"], job["every_days"]
     days: list[tuple[date, bool]] = []
     scheduled = due is not None or (job["kind"] == "recurring" and bool(every))
-    if not (job["routine"] or scheduled):
+    if not (job["routine"] or scheduled or status in (NEEDED, IN_PROGRESS)):
         return days
     first: date | None
     if status in TODAY_STATES:

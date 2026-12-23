@@ -54,16 +54,18 @@ def test_only_job_sensors_are_jobs():  # BR-JOB-01
     assert j["name"] == "Mop floors" and j["room"] == "Kitchen" and j["estimate"] == 20
 
 
-def test_only_routine_or_scheduled_jobs_go_on_a_day():  # BR-JOB-02
-    unscheduled = job("Sort boxes", kind="adhoc", every_days=None, next_due=None, state="needed")
+def test_only_routine_scheduled_or_needed_now_jobs_go_on_a_day():  # BR-JOB-02
+    needed = job("Sort boxes", kind="adhoc", every_days=None, next_due=None, state="needed")
     once = job("Fix gate", kind="once", every_days=None, next_due=None, state="needed")
-    routine = job("Laundry", kind="adhoc", every_days=None, next_due=None, state="needed", routine=True)
+    started = job("Big shop", kind="adhoc", every_days=None, next_due=None, state="in_progress")
+    idle = job("Shampoo rug", kind="adhoc", every_days=None, next_due=None, state="idle")
+    routine_idle = job("Laundry", kind="adhoc", every_days=None, next_due=None, state="idle", routine=True)
     adhoc_with_date = job("Clear gutters", kind="adhoc", every_days=None,
-                          next_due=(TODAY + timedelta(days=3)).isoformat(), state="needed")
-    days = build([unscheduled, once, routine, adhoc_with_date])
-    assert names_on(days, 0) == ["Laundry"]
+                          next_due=(TODAY + timedelta(days=3)).isoformat(), state="idle")
+    days = build([needed, once, started, idle, routine_idle, adhoc_with_date])
+    assert sorted(names_on(days, 0)) == ["Big shop", "Fix gate", "Sort boxes"]
     assert names_on(days, 3) == ["Clear gutters"]
-    assert all("Sort boxes" not in names_on(days, i) and "Fix gate" not in names_on(days, i) for i in range(7))
+    assert all(n not in names_on(days, i) for i in range(7) for n in ("Shampoo rug", "Laundry"))
 
 
 def test_person_is_next_time_person_then_owner_then_anyone():  # BR-JOB-03

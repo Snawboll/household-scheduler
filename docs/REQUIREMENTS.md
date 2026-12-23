@@ -37,7 +37,7 @@ Each ID is either referenced by a test (in `tests/`) or listed in `tests/test_tr
 | ID | Requirement |
 |---|---|
 | BR-JOB-01 | Every sensor with a `job_id` attribute (Household Management's job sensors) is a job; new jobs appear without any setup. Each brings its name, kind, status, next due date, overdue flag, repeat interval, estimate, owner, next-time person, room, routine label, session, stage and timer attributes. |
-| BR-JOB-02 | A job goes on a day only if it's **routine** (the Routine label) or **scheduled** (it has a due date, or repeats). A job with neither, such as a raised ad hoc job with no due date, isn't on any day. There's no time budget: jobs aren't moved between days to fit anyone's time. |
+| BR-JOB-02 | A job goes on a day only if it's **routine** (the Routine label), **scheduled** (it has a due date, or repeats) or **needed now** (status needed or in progress, such as a raised ad hoc job or an open once-off job). Any other job, such as an idle ad hoc job with no due date, isn't on any day. There's no time budget: jobs aren't moved between days to fit anyone's time. |
 | BR-JOB-03 | A job is the next-time person's if set, otherwise its owner's, otherwise **Anyone**'s. |
 | BR-JOB-04 | Overdue, due, in-progress and needed jobs show on today, except a needed job with a later due date, which shows on that date. Other jobs show on their due date (today if it's past). A done once-off job isn't shown. |
 | BR-JOB-05 | A repeating job's later repeats in the 7 days are worked out from its interval, counted from the day it shows on, and marked **about**. A worked-out repeat is never overdue. |

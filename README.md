@@ -14,8 +14,8 @@ when you tap **Done** or **Snooze** on it, and then through Household Management
 - **Heads up (today):** overdue jobs and overdue to-dos.
 - **Events:** all-day items, then timed events in order, with a "now" line on today.
 - **Jobs:** open sessions first, then each person's jobs by room, with routine jobs together at the top.
-  A job is on a day only if it's routine (the Routine label) or scheduled (it has a due date or repeats).
-  Overdue jobs show on today. Later repeats are worked out from the interval and marked "about".
+  A job is on a day if it's routine (the Routine label), scheduled (it has a due date or repeats) or
+  needed now. Overdue and needed jobs show on today. Later repeats are worked out from the interval and marked "about".
   Each job has **Done** and, where it has a due date, **Snooze** (to tomorrow).
 - **To-dos due:** items from your chosen lists that are due that day.
 

@@ -96,7 +96,7 @@ async def fakes(hass):
     hass.states.async_set("sensor.mop", "due", _job_attrs("Mop", owner="person.alex"))
     hass.states.async_set("sensor.bins", "due", _job_attrs(
         "Bins", overdue=True, routine=True, next_due=(today - timedelta(days=1)).isoformat()))
-    hass.states.async_set("sensor.sort_boxes", "needed", _job_attrs(
+    hass.states.async_set("sensor.sort_boxes", "idle", _job_attrs(
         "Sort boxes", kind="adhoc", every_days=None, next_due=None))
     hass.states.async_set("sensor.temperature", "21", {"friendly_name": "Temperature"})
     return f
@@ -152,7 +152,7 @@ async def test_get_day_returns_today(hass, fakes):  # BR-OUT-01 BR-DAY-01 BR-JOB
     assert [e["title"] for e in day["events"]] == ["Swimming"]
     assert day["weather"]["condition"] == "sunny"
     names = [j["name"] for g in day["jobs"]["groups"] for r in g["rooms"] for j in r["jobs"]]
-    assert sorted(names) == ["Bins", "Mop"]  # Sort boxes is neither routine nor scheduled
+    assert sorted(names) == ["Bins", "Mop"]  # Sort boxes is idle: not routine, scheduled or needed
     assert [g["name"] for g in day["jobs"]["groups"]] == ["Alex", "Anyone"]
 
 
