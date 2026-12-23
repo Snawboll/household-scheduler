@@ -117,12 +117,8 @@ class Planner:
         if entity_id in self.calendars or entity_id in self.todo_lists or entity_id == self.weather:
             self._schedule_refresh()
             return
-        new, old = event.data.get("new_state"), event.data.get("old_state")
-        if (
-            entity_id == sources.SESSIONS_SENSOR
-            or entity_id.startswith("person.")
-            or (new is not None and (sources.is_job_state(new.attributes) or "session_id" in new.attributes))
-            or (old is not None and (sources.is_job_state(old.attributes) or "session_id" in old.attributes))
+        if entity_id.startswith("person.") or (
+            entity_id.startswith("sensor.") and sources.is_jobs_entity(self.hass, entity_id)
         ):
             self._schedule_rebuild()
 
@@ -166,14 +162,15 @@ class Planner:
     @callback
     def days(self, start: date | None = None, count: int = model.DAYS) -> list[dict[str, Any]]:
         """BR-DAY-01: today and the next days, from what's cached and the states now."""
+        entities = sources.jobs_entities(self.hass)
         return model.build_days(
             today=dt_util.now().date(),
-            jobs=sources.read_jobs(self.hass),
+            jobs=sources.read_jobs(self.hass, entities),
             events=self._events,
             todos=self._todos,
             weather=self._weather,
             hourly=self._hourly,
-            sessions=sources.read_sessions(self.hass),
+            sessions=sources.read_sessions(self.hass, entities),
             settings=self.settings,
             names=sources.person_names(self.hass),
             start=start,

@@ -38,6 +38,17 @@ def _job_attrs(name, **over):
     return attrs
 
 
+def _jobs_sensor(hass, object_id, kind, state, attrs):
+    """A sensor of Household Management's in the entity registry, as the real one makes it."""
+    from homeassistant.helpers import entity_registry as er
+
+    entry = er.async_get(hass).async_get_or_create(
+        "sensor", "household_management", f"test_{object_id}", suggested_object_id=object_id, translation_key=kind,
+    )
+    hass.states.async_set(entry.entity_id, state, attrs)
+    return entry.entity_id
+
+
 def _ids(call):
     eid = call.data["entity_id"]
     return [eid] if isinstance(eid, str) else list(eid)
@@ -93,10 +104,10 @@ async def fakes(hass):
     ]
     f.items = [{"summary": "Renew rego", "uid": "1", "status": "needs_action", "due": (today + timedelta(days=1)).isoformat()}]
     f.forecast = [{"datetime": _at(0, 12), "condition": "sunny", "temperature": 28, "templow": 14}]
-    hass.states.async_set("sensor.mop", "due", _job_attrs("Mop", owner="person.alex"))
-    hass.states.async_set("sensor.bins", "due", _job_attrs(
+    _jobs_sensor(hass, "mop", "job", "due", _job_attrs("Mop", owner="person.alex"))
+    _jobs_sensor(hass, "bins", "job", "due", _job_attrs(
         "Bins", overdue=True, routine=True, next_due=(today - timedelta(days=1)).isoformat()))
-    hass.states.async_set("sensor.sort_boxes", "idle", _job_attrs(
+    _jobs_sensor(hass, "sort_boxes", "job", "idle", _job_attrs(
         "Sort boxes", kind="adhoc", every_days=None, next_due=None))
     hass.states.async_set("sensor.temperature", "21", {"friendly_name": "Temperature"})
     return f
@@ -177,7 +188,7 @@ async def test_today_sensor(hass, fakes):  # BR-OUT-03
 
 async def test_a_job_change_updates_the_sensor(hass, fakes, freezer):  # BR-READ-02
     await _setup(hass)
-    hass.states.async_set("sensor.dust", "due", _job_attrs("Dust"))
+    _jobs_sensor(hass, "dust", "job", "due", _job_attrs("Dust"))
     freezer.tick(timedelta(seconds=2))
     from pytest_homeassistant_custom_component.common import async_fire_time_changed
 
@@ -187,11 +198,11 @@ async def test_a_job_change_updates_the_sensor(hass, fakes, freezer):  # BR-READ
 
 
 async def test_open_sessions_on_today(hass, fakes):  # BR-SES-01
-    hass.states.async_set("sensor.household_sessions", "1", {"sessions": [{"id": "s1", "name": "Tidy", "started": None}]})
-    hass.states.async_set("sensor.household_session_tidy", "active", {
+    _jobs_sensor(hass, "household_sessions", "sessions", "1", {"sessions": [{"id": "s1", "name": "Tidy", "started": None}]})
+    _jobs_sensor(hass, "household_session_tidy", "session", "active", {
         "session_id": "s1", "planned_minutes": 10, "available_minutes": 60, "remaining_minutes": 50, "done": 0, "total": 1,
     })
-    hass.states.async_set("sensor.mop", "due", _job_attrs("Mop", owner="person.alex", session="s1"))
+    _jobs_sensor(hass, "mop", "job", "due", _job_attrs("Mop", owner="person.alex", session="s1"))
     await _setup(hass)
     day = (await _get_day(hass))["days"][0]
     session = day["jobs"]["sessions"][0]
@@ -284,3 +295,19 @@ async def test_first_read_waits_for_home_assistant_to_start(hass, fakes):  # BR-
     hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
     await hass.async_block_till_done()
     assert "calendar.get_events" in fakes.calls
+
+
+async def test_jobs_are_found_by_their_integration(hass, fakes):  # BR-JOB-01
+    from homeassistant.helpers import entity_registry as er
+
+    # Another integration's sensor with a job_id attribute isn't a job.
+    hass.states.async_set("sensor.lookalike", "due", _job_attrs("Lookalike"))
+    # A renamed job sensor still is one.
+    reg = er.async_get(hass)
+    reg.async_update_entity("sensor.mop", new_entity_id="sensor.kitchen_mop")
+    hass.states.async_remove("sensor.mop")
+    hass.states.async_set("sensor.kitchen_mop", "due", _job_attrs("Mop", owner="person.alex"))
+    await _setup(hass)
+    day = (await _get_day(hass))["days"][0]
+    names = sorted(j["name"] for g in day["jobs"]["groups"] for r in g["rooms"] for j in r["jobs"])
+    assert names == ["Bins", "Mop"]

@@ -13,18 +13,44 @@ import logging
 from typing import Any
 
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 
 from . import model
 
 _LOGGER = logging.getLogger(__name__)
 
-SESSIONS_SENSOR = "sensor.household_sessions"
+# BR-JOB-01/BR-SES-01: Household Management's entities are found by the integration that owns
+# them (the entity registry's platform) and the kind of entity it says they are (their
+# translation key), never by entity id, which the user can rename.
+JOBS_PLATFORM = "household_management"
+JOB, SESSIONS, SESSION = "job", "sessions", "session"
 
 
-def read_jobs(hass: HomeAssistant) -> list[dict[str, Any]]:
-    """Every jobs-integration sensor: any sensor with a `job_id` attribute (BR-JOB-01)."""
+def jobs_entities(hass: HomeAssistant) -> dict[str, str]:
+    """Household Management's sensors, entity id -> kind ("job", "sessions" or "session")."""
+    out: dict[str, str] = {}
+    for entry in er.async_get(hass).entities.values():
+        if (entry.platform == JOBS_PLATFORM and entry.domain == "sensor" and not entry.disabled_by
+                and entry.translation_key in (JOB, SESSIONS, SESSION)):
+            out[entry.entity_id] = entry.translation_key
+    return out
+
+
+def is_jobs_entity(hass: HomeAssistant, entity_id: str) -> bool:
+    entry = er.async_get(hass).async_get(entity_id)
+    return entry is not None and entry.platform == JOBS_PLATFORM
+
+
+def _of_kind(hass: HomeAssistant, kind: str, entities: dict[str, str] | None = None):
+    for entity_id, k in (entities if entities is not None else jobs_entities(hass)).items():
+        if k == kind and (state := hass.states.get(entity_id)) is not None:
+            yield state
+
+
+def read_jobs(hass: HomeAssistant, entities: dict[str, str] | None = None) -> list[dict[str, Any]]:
+    """BR-JOB-01: every job sensor of Household Management."""
     jobs = []
-    for state in hass.states.async_all("sensor"):
+    for state in _of_kind(hass, JOB, entities):
         if state.state in ("unavailable", "unknown"):
             continue
         job = model.job_from_state(state.entity_id, state.state, dict(state.attributes))
@@ -33,20 +59,17 @@ def read_jobs(hass: HomeAssistant) -> list[dict[str, Any]]:
     return jobs
 
 
-def is_job_state(attributes: Any) -> bool:
-    return bool(attributes and attributes.get("job_id"))
-
-
-def read_sessions(hass: HomeAssistant) -> list[dict[str, Any]]:
-    """Open sessions (BR-SES-01): the list on the sessions sensor, with each session's
-    own sensor (found by its `session_id` attribute) for time available and ticks."""
-    listing = hass.states.get(SESSIONS_SENSOR)
+def read_sessions(hass: HomeAssistant, entities: dict[str, str] | None = None) -> list[dict[str, Any]]:
+    """Open sessions (BR-SES-01): the list on Household Management's sessions sensor, with each
+    session's own sensor (matched by its `session_id` attribute) for its ticks."""
+    entities = entities if entities is not None else jobs_entities(hass)
+    listing = next(_of_kind(hass, SESSIONS, entities), None)
     if listing is None:
         return []
     details: dict[str, dict[str, Any]] = {}
-    for state in hass.states.async_all("sensor"):
+    for state in _of_kind(hass, SESSION, entities):
         sid = state.attributes.get("session_id")
-        if sid and "planned_minutes" in state.attributes:
+        if sid:
             details[str(sid)] = dict(state.attributes)
     out = []
     for s in listing.attributes.get("sessions") or []:
