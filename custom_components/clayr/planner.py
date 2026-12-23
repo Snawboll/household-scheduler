@@ -41,6 +41,7 @@ class Planner:
         self._events: list[dict[str, Any]] = []
         self._todos: list[dict[str, Any]] = []
         self._weather: dict[date, dict[str, Any]] = {}
+        self._hourly: dict[date, list[dict[str, Any]]] = {}
         self._loaded_for: date | None = None
         self._unsubs: list[CALLBACK_TYPE] = []
         self._rebuild_later: CALLBACK_TYPE | None = None
@@ -98,6 +99,7 @@ class Planner:
         self._events = await sources.read_events(self.hass, self.calendars, today, model.DAYS, tz)
         self._todos = await sources.read_todos(self.hass, self.todo_lists, tz)
         self._weather = await sources.read_weather(self.hass, self.weather, tz)
+        self._hourly = await sources.read_hourly(self.hass, self.weather, tz)
         self._loaded_for = today
         self._notify()
 
@@ -165,6 +167,7 @@ class Planner:
             events=self._events,
             todos=self._todos,
             weather=self._weather,
+            hourly=self._hourly,
             sessions=sources.read_sessions(self.hass),
             settings=self.settings,
             names=sources.person_names(self.hass),

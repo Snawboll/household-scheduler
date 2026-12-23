@@ -74,12 +74,20 @@ check("BR-UI-05 person filter keeps theirs and Anyone's", () => {
   eq(L.filterGroups(groups, "all").length, 3);
 });
 
-check("BR-UI-06 person line and job detail", () => {
+check("BR-UI-06 person line and tiles", () => {
   eq(L.personLine({ name: "Alex", count: 3 }), "Alex · 3 jobs");
   eq(L.personLine({ name: "Sam", count: 1 }), "Sam · 1 job");
-  eq(L.jobDetail(job({ estimate: 20, overdue: true })), "20 min · overdue");
-  eq(L.jobDetail(job({ estimate: null, about: true, status: "soon" })), "about");
-  eq(L.jobDetail(job({ stage_count: 3, stage_number: 2, stage_name: "Put on", status: "in_progress" })), "Put on (2 of 3)");
+  eq(L.tileEdge(job({ overdue: true })), "due overdue");
+  eq(L.tileEdge(job({ status: "needed" })), "needed");
+  eq(L.tileEdge(job({ about: true })), "soon");
+  eq(L.tileEdge(job({ status: "done" })), "soon");
+  ok(L.tileStatus(job({ overdue: true, next_due: iso(-3) })).startsWith("Overdue since "), "overdue line");
+  eq(L.tileStatus(job({})), "Due");
+  eq(L.tileStatus(job({ about: true })), "About due");
+  eq(L.tileStatus(job({ status: "needed", kind: "adhoc", raised: at(-3, 9) })), "Raised 3 days ago");
+  eq(L.tileStatus(job({ status: "needed", kind: "once", raised: at(0, 1) })), "Added today");
+  eq(L.tileStatus(job({ stage_count: 3, stage_number: 2, stage_name: "Put on", status: "in_progress" })), "Put on next (2 of 3)");
+  eq(L.tileStatus(job({ timer_started: at(0, 1) })), "⏱ timer running · Due");
 });
 
 check("BR-UI-07 routine jobs show together, overdue ones stay in their room", () => {
@@ -97,7 +105,44 @@ check("BR-UI-09 Done and Snooze buttons and their actions", () => {
   eq(L.jobActions(job({ about: true })), []);
   eq(L.jobActions(job({ kind: "adhoc", next_due: null, routine: true })), ["done"]);
   eq(L.actionCall("done", { id: "j1" }), { domain: "household_management", service: "complete_job", data: { job: "j1" } });
+  eq(L.actionCall("done", { id: "j1", stage_count: 3 }), { domain: "household_management", service: "complete_stage", data: { job: "j1" } });
   eq(L.actionCall("snooze", { id: "j1" }), { domain: "household_management", service: "snooze_job", data: { job: "j1", days: 1 } });
+});
+
+check("BR-UI-03 past events, on now, and the now line", () => {
+  const ev = (title, s, e) => ({ title, all_day: false, start: s, end: e, first: iso(0), last: iso(0), continues: false });
+  const noon = new Date(); noon.setHours(12, 0, 0, 0);
+  const d = day(0, { events: [ev("Cleaner", at(0, 9), at(0, 11)), ev("Lunch", at(0, 11), at(0, 13)), ev("Swim", at(0, 15), at(0, 16))] });
+  eq(L.timeline(d, noon.getTime()).map((x) => x.kind === "now" ? "now" : `${x.ev.title}:${x.past ? "past" : x.live ? "live" : "later"}`),
+    ["Cleaner:past", "Lunch:live", "now", "Swim:later"]);
+  const allPast = day(0, { events: [ev("Cleaner", at(0, 9), at(0, 11))] });
+  eq(L.timeline(allPast, noon.getTime()).map((x) => x.kind), ["event"]);
+  const allLater = day(0, { events: [ev("Swim", at(0, 15), at(0, 16))] });
+  eq(L.timeline(allLater, noon.getTime()).map((x) => x.kind), ["event"]);
+  eq(L.timeline({ ...d, today: false }, noon.getTime()).filter((x) => x.past || x.kind === "now").length, 0);
+});
+
+check("BR-UI-10 a tapped job stays hidden until it changes", () => {
+  const j = job({ id: "mop" });
+  const days = [day(0, { jobs: { groups: [{ person: null, name: "Anyone", count: 1, rooms: [{ room: null, jobs: [j] }] }], sessions: [] } })];
+  const gone = new Map([["mop", { key: L.jobKey(j), at: 1000 }]]);
+  eq([...L.pruneGone(gone, days, 2000).keys()], ["mop"]);
+  eq([...L.pruneGone(gone, days, 1000 + 30001).keys()], []);
+  eq([...L.pruneGone(gone, [day(0)], 2000).keys()], []);
+  const changed = [day(0, { jobs: { groups: [{ person: null, name: "Anyone", count: 1, rooms: [{ room: null, jobs: [{ ...j, stage_number: 2 }] }] }], sessions: [] } })];
+  eq([...L.pruneGone(gone, changed, 2000).keys()], []);
+});
+
+check("BR-UI-11 hourly graph", () => {
+  eq(L.hourlyGraph([]), null);
+  const hours = [0, 1, 2, 3, 4, 5, 6].map((i) => ({ time: at(0, 6 + i), temp: 14 + i, rain_mm: i === 2 ? 1.5 : 0 }));
+  const g = L.hourlyGraph(hours);
+  eq([g.hi.text, g.lo.text], ["20°", "14°"]);
+  eq(g.bars.filter((b) => b.h).length, 1);
+  eq(g.labels.map((l) => l.text), ["6am", "9am", "12pm"]);
+  ok(g.rain === 1.5, "rain total");
+  ok(g.xAt(new Date(at(0, 9)).getTime()) > 0, "now line inside");
+  eq(g.xAt(new Date(at(0, 23)).getTime()), null);
 });
 
 check("NFR-01 text is escaped", () => {
@@ -157,29 +202,68 @@ renderCheck("BR-UI-02/03/06/08 the card shows the week, events, jobs and to-dos"
   ok(el.shadowRoot.querySelectorAll(".day").length === 7, "seven days in the strip");
   ok(html.includes("Swimming") && html.includes("Pool"), "event shown");
   ok(html.includes("Alex · 1 job") && html.includes("Kitchen"), "person and room");
-  ok(html.includes("Routine") && html.includes("Bins"), "routine block");
+  ok(html.includes("Routines") && html.includes("Bins"), "routine block");
+  ok(el.shadowRoot.querySelectorAll(".strip .rt").length === 3, "three job tiles");
+  ok(el.shadowRoot.querySelector(".rt.overdue"), "overdue tile edge");
   ok(html.includes("Renew rego") && html.includes("Admin"), "to-do with its list");
   ok(html.includes("Heads up"), "heads up for the overdue job");
   ok(!html.includes("<img src=x>"), "job names are escaped");
   el.remove();
 });
 
-renderCheck("BR-UI-09 Done and Snooze call the jobs integration", async () => {
+renderCheck("BR-UI-09/10 Done and Snooze call the jobs integration and the tile goes at once", async () => {
   const el = window.document.createElement("clayr-card");
   window.document.body.appendChild(el);
   el.setConfig({});
   const hass = fakeHass();
+  let release;
+  hass.callService = (domain, service, data) => { hass.calls.push({ domain, service, data }); return new Promise((r) => { release = r; }); };
+  el.hass = hass;
+  await tick();
+  el.shadowRoot.querySelector('[data-act="done"][data-job="mop"]').click();
+  ok(!el.shadowRoot.querySelector('[data-job="mop"]'), "Mop's tile is gone before the call answers");
+  release();
+  await tick();
+  ok(el.shadowRoot.getElementById("toast").textContent.includes("Done: Mop"), "toast names the job");
+  hass.push(payload()); // new days with Mop unchanged: still hidden (under 30 s)
+  ok(!el.shadowRoot.querySelector('[data-job="mop"]'), "still hidden while unchanged");
+  el.shadowRoot.querySelector('[data-act="snooze"][data-job="bins"]').click();
+  release();
+  await tick();
+  eq(hass.calls, [
+    { domain: "household_management", service: "complete_job", data: { job: "mop" } },
+    { domain: "household_management", service: "snooze_job", data: { job: "bins", days: 1 } },
+  ]);
+  el.remove();
+});
+
+renderCheck("BR-UI-10 a failed call brings the tile back", async () => {
+  const el = window.document.createElement("clayr-card");
+  window.document.body.appendChild(el);
+  el.setConfig({});
+  const hass = fakeHass();
+  hass.callService = () => Promise.reject(new Error("nope"));
   el.hass = hass;
   await tick();
   el.shadowRoot.querySelector('[data-act="done"][data-job="mop"]').click();
   await tick();
-  el.shadowRoot.querySelector('[data-act="snooze"][data-job="mop"]').click();
+  ok(el.shadowRoot.querySelector('[data-job="mop"]'), "tile is back");
+  ok(el.shadowRoot.getElementById("toast").textContent.includes("Couldn't"), "error shown");
+  el.remove();
+});
+
+renderCheck("BR-UI-11 the graph shows under the weather", async () => {
+  const el = window.document.createElement("clayr-card");
+  window.document.body.appendChild(el);
+  el.setConfig({});
+  const hass = fakeHass();
+  const p = payload();
+  p.days[0].hourly = [0, 1, 2, 3].map((i) => ({ time: at(0, 18 + i), temp: 20 - i, rain_mm: i ? 0 : 0.5 }));
+  hass.connection.subscribeMessage = (cb) => { setTimeout(() => cb(p), 0); return Promise.resolve(() => {}); };
+  el.hass = hass;
   await tick();
-  eq(hass.calls, [
-    { domain: "household_management", service: "complete_job", data: { job: "mop" } },
-    { domain: "household_management", service: "snooze_job", data: { job: "mop", days: 1 } },
-  ]);
-  ok(el.shadowRoot.getElementById("toast").textContent.includes("Mop"), "toast names the job");
+  ok(el.shadowRoot.querySelector("svg.wxgraph polyline"), "temperature line");
+  ok(el.shadowRoot.querySelector("svg.wxgraph rect.rain"), "rain bar");
   el.remove();
 });
 

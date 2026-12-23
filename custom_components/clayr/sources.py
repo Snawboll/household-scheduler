@@ -120,3 +120,11 @@ async def read_weather(hass: HomeAssistant, weather: str | None, tz: tzinfo) -> 
         return {}
     resp = await _call(hass, "weather", "get_forecasts", {"entity_id": weather, "type": "daily"})
     return model.weather_from_response((resp.get(weather) or {}).get("forecast", []), tz)
+
+
+async def read_hourly(hass: HomeAssistant, weather: str | None, tz: tzinfo) -> dict[date, list[dict[str, Any]]]:
+    """BR-WX-02: the hourly forecast, by local date; empty where the entity has none."""
+    if not weather:
+        return {}
+    resp = await _call(hass, "weather", "get_forecasts", {"entity_id": weather, "type": "hourly"})
+    return model.hourly_from_response((resp.get(weather) or {}).get("forecast", []), tz)

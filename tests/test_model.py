@@ -33,9 +33,10 @@ def job(name="Job", **over):
     return model.job_from_state(f"sensor.{attrs['job_id']}", state, attrs)
 
 
-def build(jobs=(), events=(), todos=(), weather=None, sessions=(), people=(), start=None, count=7, names=None):
+def build(jobs=(), events=(), todos=(), weather=None, sessions=(), people=(), start=None, count=7, names=None,
+          hourly=None):
     return model.build_days(
-        today=TODAY, jobs=list(jobs), events=list(events), todos=list(todos), weather=weather or {},
+        today=TODAY, jobs=list(jobs), events=list(events), todos=list(todos), weather=weather or {}, hourly=hourly,
         sessions=list(sessions), settings=model.Settings(people=list(people)),
         names=names or {"person.alex": "Alex", "person.sam": "Sam"}, start=start, count=count,
     )
@@ -50,8 +51,9 @@ def names_on(days, i):
 
 def test_only_job_sensors_are_jobs():  # BR-JOB-01
     assert model.job_from_state("sensor.temp", "21", {"friendly_name": "Temp"}) is None
-    j = job("Mop floors", owner="person.alex", room="Kitchen", estimate_minutes=20)
+    j = job("Mop floors", owner="person.alex", room="Kitchen", estimate_minutes=20, action="Mop", object="Floors")
     assert j["name"] == "Mop floors" and j["room"] == "Kitchen" and j["estimate"] == 20
+    assert (j["action"], j["object"]) == ("Mop", "Floors")
 
 
 def test_only_routine_scheduled_or_needed_now_jobs_go_on_a_day():  # BR-JOB-02
@@ -214,6 +216,19 @@ def test_todos_with_due_dates_and_overdue_on_today():  # BR-TODO-01
 
 
 # ------------------------------------------------------------ BR-WX
+
+
+def test_hourly_forecast_by_local_date():  # BR-WX-02
+    raw = [
+        {"datetime": "2026-01-10T03:00:00+00:00", "temperature": 25, "precipitation": 0.4, "condition": "rainy"},
+        {"datetime": "2026-01-09T23:00:00+00:00", "temperature": 21, "precipitation": 0},
+        {"datetime": "2026-01-10T14:00:00+00:00", "temperature": 18, "precipitation": 0},
+    ]
+    h = model.hourly_from_response(raw, TZ)
+    assert [x["temp"] for x in h[TODAY]] == [21, 25]
+    assert h[date(2026, 1, 11)][0]["temp"] == 18
+    days = build(hourly=h)
+    assert len(days[0]["hourly"]) == 2 and days[1]["hourly"][0]["temp"] == 18 and days[2]["hourly"] == []
 
 
 def test_forecast_by_local_date():  # BR-WX-01

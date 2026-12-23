@@ -10,7 +10,7 @@ Each ID is either referenced by a test (in `tests/`) or listed in `tests/test_tr
 | ID | Requirement |
 |---|---|
 | BR-READ-01 | Clayr only reads. It uses entities, their attributes and read-only actions (`calendar.get_events`, `todo.get_items`, `weather.get_forecasts`), imports no code from another integration and calls no action that changes anything. The card's Done and Snooze buttons (BR-UI-09) are the only way anything changes, and they call the jobs integration's own actions. |
-| BR-READ-02 | Calendars, to-do lists and the forecast are read when Clayr starts, every 5 minutes, at local midnight, and about a second after a chosen calendar, to-do list or weather entity changes. Jobs, sessions and people are read from their states each time a day is built, and a change to any of them sends new days to the card and the sensor within about a second. |
+| BR-READ-02 | Calendars, to-do lists and the forecast are read when Clayr starts, every 5 minutes, at local midnight, and about a second after a chosen calendar, to-do list or weather entity changes. Jobs, sessions and people are read from their states each time a day is built, and a change to any of them sends new days to the card and the sensor within a fraction of a second. |
 | BR-READ-03 | A source that fails or isn't there (its action missing, an error) is left out and logged as a warning; everything else still shows. |
 
 ## Setup (BR-SET)
@@ -57,6 +57,7 @@ Each ID is either referenced by a test (in `tests/`) or listed in `tests/test_tr
 | ID | Requirement |
 |---|---|
 | BR-WX-01 | The chosen weather entity's daily forecast gives each day its condition, high, low, rain amount and rain chance, matched to the local date. A day past the forecast has none. |
+| BR-WX-02 | Where the weather entity has an hourly forecast, each day also gets its hours (time, temperature, rain amount, rain chance, condition), in time order, matched to the local date. A day past the hourly forecast has none. |
 
 ## Outputs (BR-OUT)
 | ID | Requirement |
@@ -70,13 +71,15 @@ Each ID is either referenced by a test (in `tests/`) or listed in `tests/test_tr
 |---|---|
 | BR-UI-01 | The card (`custom:clayr-card`) ships with the integration, is served at `/clayr/clayr-card.js` and is added to the dashboard resources with the version in its URL. |
 | BR-UI-02 | A week strip of 7 days at the top, each with its weekday ("Today" for today), date, weather (icon and high) and marks for events, jobs and anything overdue. Tapping a day shows it below. |
-| BR-UI-03 | The day shows its date and weather, then its events: all-day ones as chips, timed ones in order with their times ("9am–10am", "from 8pm", "until 11am") and location. On today a "now" line sits between past and coming events. |
+| BR-UI-03 | The day shows its date and weather, then its events: all-day ones as chips, timed ones in order with their times ("9am–10am", "from 8pm", "until 11am") and location. On today, an event that has ended is greyed, one under way says "on now", and a "now" line with the time sits before the first event still to come, only when an earlier event is above it. |
 | BR-UI-04 | On today, **Heads up** lists overdue jobs and overdue to-dos, at most five, then "and N more". |
 | BR-UI-05 | A person filter (Everyone or one of setup's people) shows that person's jobs and Anyone's; events and to-dos stay. The choice is kept per browser; `person:` in the card's options sets where it starts. |
-| BR-UI-06 | Jobs show as open sessions first, then each person's group ("Alex · 3 jobs") by room. Each job shows its name and a second line with its estimate (if it has one), its stage, a running timer, "about" and "overdue". Tapping a job's name opens its own entity's details. |
-| BR-UI-07 | A person's routine jobs show together under **Routine** first, one short line each; an overdue routine job stays in its room. |
+| BR-UI-06 | Jobs show as open sessions first, then each person's group ("Alex · 3 jobs") by room. Each job is a tile in the Household Management card's design, two or more to a row on a phone: a coloured left edge (red overdue, amber due or in progress, blue needed, faint amber for one due later or a worked-out repeat), the name (the action small above the object when the job has them) on up to two lines, one status line ("Overdue since Sat 19 Dec", "Due", "Raised 3 days ago", "About due", the stage, a running timer), and the tick on the right. Tapping a job's name opens its own entity's details. |
+| BR-UI-07 | A person's routine jobs show together under **Routines** first, as lighter outlined tiles; an overdue routine job stays in its room. |
 | BR-UI-08 | **To-dos due** lists the day's to-dos with their list's name and time, overdue ones marked. |
-| BR-UI-09 | Each job on its day has a **Done** button, which calls `household_management.complete_job`, and, if it has a due date or repeats, a **Snooze** button, which calls `household_management.snooze_job` with 1 day. A worked-out ("about") repeat has neither. The buttons are disabled while the call runs, and a short message says what happened or what went wrong. |
+| BR-UI-09 | Each job on its day has the tick (**Done**), which calls `household_management.complete_job`, or `household_management.complete_stage` for a staged job (as the Jobs card's tick does: the last stage completes the job), and, if it has a due date or repeats, a **Snooze** button, which calls `household_management.snooze_job` with 1 day. A worked-out ("about") repeat has neither. A short message says what happened or what went wrong. |
+| BR-UI-10 | A tapped job's tile goes at once, without waiting for Home Assistant. It stays hidden until new days show the job changed, or 30 seconds pass; if the call fails it comes straight back. |
+| BR-UI-11 | Under the day's weather, a small graph shows its hourly forecast (BR-WX-02): the temperature as a line with the day's high and low marked, rain as bars, an hour label every 3 hours and, on today, a line at the current time. A day with no hourly forecast has no graph. |
 
 ## Non-functional (NFR)
 | ID | Requirement |

@@ -12,5 +12,6 @@ EVENT_UPDATED = f"{DOMAIN}_updated"
 
 # How often the calendars, to-do lists and weather are read again (BR-READ-02).
 REFRESH_MINUTES = 5
-# How long to wait after a job changes before rebuilding the days (BR-READ-02).
-JOB_DEBOUNCE_SECONDS = 1.0
+# How long to wait after a job changes before sending new days (BR-READ-02): short, so a
+# Done tapped on the card shows straight away, but long enough to batch a burst of changes.
+JOB_DEBOUNCE_SECONDS = 0.2

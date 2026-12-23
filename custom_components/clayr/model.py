@@ -94,6 +94,9 @@ def job_from_state(entity_id: str, state: str, attrs: dict[str, Any]) -> dict[st
         # BR-JOB-03: next-time person, then owner, then Anyone.
         "person": attrs.get("assignee") or attrs.get("owner") or None,
         "room": attrs.get("room") or None,
+        # BR-UI-06: the tile's name: the action small above the object, when the job has them.
+        "action": attrs.get("action") or None,
+        "object": attrs.get("object") or None,
         "routine": bool(attrs.get("routine")),
         "session": attrs.get("session") or None,
         "raised": attrs.get("raised"),
@@ -168,6 +171,25 @@ def weather_from_response(raw: Iterable[dict[str, Any]], tz: tzinfo) -> dict[dat
             "rain_mm": entry.get("precipitation"),
             "rain_chance": entry.get("precipitation_probability"),
         }
+    return out
+
+
+def hourly_from_response(raw: Iterable[dict[str, Any]], tz: tzinfo) -> dict[date, list[dict[str, Any]]]:
+    """BR-WX-02: the hourly forecast, grouped by local date, in time order."""
+    out: dict[date, list[dict[str, Any]]] = {}
+    for entry in raw or []:
+        when, _whole = parse_moment(entry.get("datetime"), tz)
+        if when is None:
+            continue
+        out.setdefault(when.date(), []).append({
+            "time": when.isoformat(),
+            "temp": entry.get("temperature"),
+            "rain_mm": entry.get("precipitation"),
+            "rain_chance": entry.get("precipitation_probability"),
+            "condition": entry.get("condition"),
+        })
+    for hours in out.values():
+        hours.sort(key=lambda h: h["time"])
     return out
 
 
@@ -292,6 +314,7 @@ def build_days(
     todos: list[dict[str, Any]],
     weather: dict[date, dict[str, Any]],
     sessions: list[dict[str, Any]],
+    hourly: dict[date, list[dict[str, Any]]] | None = None,
     settings: Settings,
     names: dict[str, str],
     start: date | None = None,
@@ -349,6 +372,7 @@ def build_days(
             "date": day.isoformat(),
             "today": is_today,
             "weather": weather.get(day),
+            "hourly": (hourly or {}).get(day, []),
             "events": day_events,
             "todos": day_todos,
             "jobs": {

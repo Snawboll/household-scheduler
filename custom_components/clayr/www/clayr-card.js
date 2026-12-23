@@ -15,7 +15,7 @@
  * `customElements.get("clayr-card").logic` for tests/e2e/logic.js.
  */
 
-const VERSION = "0.1.1";
+const VERSION = "0.2.0";
 const DOMAIN = "clayr";
 const FILTER_KEY = "clayr-card:filter"; // BR-UI-05: per browser
 const HEADS_UP_MAX = 5; // BR-UI-04
@@ -110,23 +110,38 @@ const headsUp = (day) => {
   return { items: items.slice(0, HEADS_UP_MAX), more: Math.max(0, items.length - HEADS_UP_MAX) };
 };
 
-// BR-UI-06: a job's second line: estimate (if it has one), stage, timer, "about", overdue.
-const jobDetail = (job) => {
+const shortDay = (iso) => localDate(iso).toLocaleDateString("en-AU", { weekday: "short", day: "numeric", month: "short" });
+const daysSince = (iso) => {
+  if (!iso) return null;
+  const d = new Date(iso), n = new Date();
+  return Math.round((new Date(n.getFullYear(), n.getMonth(), n.getDate()) - new Date(d.getFullYear(), d.getMonth(), d.getDate())) / 86400000);
+};
+const agoText = (n) => n === 0 ? "today" : n === 1 ? "yesterday" : `${n} days ago`;
+
+// BR-UI-06: a tile's coloured left edge, as on the Jobs card: red overdue, amber due or in
+// progress, blue needed, faint amber for a worked-out repeat or one due on a later day.
+const tileEdge = (job) => job.about ? "soon" : job.overdue ? "due overdue"
+  : (job.status === "done" || job.status === "soon" || job.status === "idle") ? "soon" : job.status;
+
+// BR-UI-06: a tile's one status line: when, then the stage, then a running timer.
+const tileStatus = (job) => {
   const parts = [];
-  if (job.estimate) parts.push(duration(job.estimate));
+  if (job.timer_started) parts.push("⏱ timer running");
+  if (job.about) parts.push("About due");
+  else if (job.overdue) parts.push(job.next_due ? `Overdue since ${shortDay(job.next_due)}` : "Overdue");
+  else if (job.status === "needed") {
+    const n = daysSince(job.raised);
+    parts.push(n === null ? "Needed" : `${job.kind === "once" ? "Added" : "Raised"} ${agoText(n)}`);
+  } else if (job.status !== "in_progress") parts.push("Due");
   if (job.stage_count) {
     if (job.stage_held) parts.push(job.stage_hold_reason || "On hold");
-    else if (job.stage_ready_at && new Date(job.stage_ready_at) > new Date()) parts.push(`${job.stage_name} after ${clock(job.stage_ready_at)}`);
-    else parts.push(`${job.stage_name} (${job.stage_number} of ${job.stage_count})`);
+    else if (job.stage_ready_at && new Date(job.stage_ready_at) > new Date()) parts.push(`${job.stage_name} ready ${clock(job.stage_ready_at)}`);
+    else parts.push(`${job.stage_name}${job.status === "in_progress" ? " next" : ""} (${job.stage_number} of ${job.stage_count})`);
   }
-  if (job.timer_started) parts.push("timer running");
-  if (job.about) parts.push("about");
-  if (job.overdue) parts.push("overdue");
-  else if (job.status === "needed") parts.push("needed");
   return parts.join(" · ");
 };
 
-// BR-UI-09: which buttons a job's row has. None on a worked-out ("about") repeat, which
+// BR-UI-09: which buttons a job's tile has. None on a worked-out ("about") repeat, which
 // isn't a real due date yet; Snooze only where the job has a due date to move.
 const jobActions = (job) => {
   if (job.about) return [];
@@ -135,12 +150,91 @@ const jobActions = (job) => {
   return acts;
 };
 
-// BR-UI-09: the jobs integration's action for a button.
+// BR-UI-09: the jobs integration's action for a button. As on the Jobs card, the tick on a
+// staged job ticks its current stage; the last stage completes the job.
 const actionCall = (act, job) => act === "done"
-  ? { domain: JOBS_DOMAIN, service: "complete_job", data: { job: job.id } }
+  ? { domain: JOBS_DOMAIN, service: job.stage_count ? "complete_stage" : "complete_job", data: { job: job.id } }
   : { domain: JOBS_DOMAIN, service: "snooze_job", data: { job: job.id, days: SNOOZE_DAYS } };
 
-const LOGIC = { duration, localDate, weatherEmoji, dayLabel, stripMarks, eventTime, personLine, foldRoutines, filterGroups, headsUp, jobDetail, jobActions, actionCall, esc };
+// BR-UI-10: a tapped job hides at once and stays hidden until new days show it changed
+// (or GONE_MS pass), so the card doesn't wait for Home Assistant to answer.
+const GONE_MS = 30000;
+const jobKey = (job) => [job.status, job.next_due, job.stage_number, job.overdue].join("|");
+const findJob = (days, id) => {
+  for (const d of days || []) {
+    for (const g of d.jobs.groups) for (const r of g.rooms) for (const j of r.jobs) if (j.id === id && !j.about) return j;
+    for (const s of d.jobs.sessions || []) for (const j of s.jobs) if (j.id === id) return j;
+  }
+  return null;
+};
+const pruneGone = (gone, days, now) => {
+  const out = new Map();
+  for (const [id, g] of gone) {
+    const j = findJob(days, id);
+    if (j && jobKey(j) === g.key && now - g.at < GONE_MS) out.set(id, g);
+  }
+  return out;
+};
+
+// BR-UI-03: a day's timed events in order, each marked past (ended) or on now, with the
+// "now" line before the first event still to come, only when an earlier event sits above it.
+const timeline = (day, now = Date.now()) => {
+  const timed = day.events.filter((e) => !(e.all_day || (e.continues && e.last !== day.date)));
+  const out = [];
+  let marked = !day.today, before = false;
+  for (const ev of timed) {
+    const start = ev.start ? new Date(ev.start).getTime() : null;
+    const end = ev.end ? new Date(ev.end).getTime() : start;
+    const past = day.today && end !== null && end <= now;
+    const live = day.today && !past && start !== null && start <= now;
+    if (!marked && start !== null && start > now) {
+      if (before) out.push({ kind: "now" });
+      marked = true;
+    }
+    out.push({ kind: "event", ev, past, live });
+    before = true;
+  }
+  return out;
+};
+
+// BR-UI-11: the hourly forecast as a graph: the temperature line and rain bars, in an SVG
+// viewBox of w by h, with an hour label every 3 hours.
+const hourlyGraph = (hours, w = 320, h = 110) => {
+  const pts = (hours || []).filter((x) => x.temp != null);
+  if (pts.length < 2) return null;
+  const top = 16, base = h - 18, left = 4, right = w - 4;
+  const temps = pts.map((x) => x.temp);
+  const lo = Math.floor(Math.min(...temps)), hi = Math.ceil(Math.max(...temps));
+  const span = Math.max(1, hi - lo);
+  const step = (right - left) / (pts.length - 1);
+  const x = (i) => left + i * step;
+  const yT = (t) => top + (base - top - 22) * (1 - (t - lo) / span);
+  const maxRain = Math.max(2, ...pts.map((p) => p.rain_mm || 0));
+  const bars = pts.map((p, i) => {
+    const mm = p.rain_mm || 0;
+    const bh = mm ? Math.max(2, (mm / maxRain) * 22) : 0;
+    return { x: x(i) - step * 0.35, y: base - bh, w: step * 0.7, h: bh, mm };
+  });
+  const line = pts.map((p, i) => `${x(i).toFixed(1)},${yT(p.temp).toFixed(1)}`).join(" ");
+  const labels = pts.map((p, i) => ({ i, d: new Date(p.time) })).filter(({ d }) => d.getHours() % 3 === 0)
+    .map(({ i, d }) => ({ x: x(i), text: clock(d.toISOString()) }));
+  const hiI = temps.indexOf(Math.max(...temps)), loI = temps.indexOf(Math.min(...temps));
+  return {
+    w, h, base, line, bars, labels,
+    hi: { x: x(hiI), y: yT(temps[hiI]) - 4, text: `${Math.round(temps[hiI])}°` },
+    lo: { x: x(loI), y: yT(temps[loI]) + 12, text: `${Math.round(temps[loI])}°` },
+    rain: pts.reduce((a, p) => a + (p.rain_mm || 0), 0),
+    xAt: (ms) => {
+      const first = new Date(pts[0].time).getTime(), last = new Date(pts[pts.length - 1].time).getTime();
+      return ms < first || ms > last ? null : left + (ms - first) / (last - first) * (right - left);
+    },
+  };
+};
+
+const LOGIC = {
+  duration, localDate, weatherEmoji, dayLabel, stripMarks, eventTime, personLine, foldRoutines, filterGroups, headsUp,
+  tileEdge, tileStatus, jobActions, actionCall, jobKey, pruneGone, timeline, hourlyGraph, esc,
+};
 
 // ------------------------------------------------------------ the card
 
@@ -150,7 +244,7 @@ const STYLE = `
   .top { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
   .title { font-size: 1.2em; font-weight: 500; }
   select { font: inherit; padding: 4px 6px; border-radius: 6px; border: 1px solid var(--divider-color); background: var(--card-background-color); color: var(--primary-text-color); }
-  .strip { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; margin-bottom: 12px; }
+  .week { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; margin-bottom: 12px; }
   .day { border: 1px solid var(--divider-color); border-radius: 8px; padding: 6px 2px; text-align: center; cursor: pointer; background: none; color: inherit; font: inherit; }
   .day.sel { border-color: var(--primary-color); background: color-mix(in srgb, var(--primary-color) 12%, transparent); }
   .day .wd { font-size: .75em; color: var(--secondary-text-color); }
@@ -172,11 +266,35 @@ const STYLE = `
   .now { border-top: 2px solid var(--primary-color); margin: 2px 0; font-size: .7em; color: var(--primary-color); }
   .heads { background: color-mix(in srgb, var(--error-color) 10%, transparent); border-radius: 8px; padding: 6px 10px; }
   .empty { color: var(--secondary-text-color); padding: 6px 0; }
-  .jobrow { display: flex; align-items: center; gap: 8px; }
-  .jobrow .what { flex: 1; min-width: 0; cursor: pointer; }
-  .act { font: inherit; font-size: .85em; padding: 4px 10px; border-radius: 14px; border: 1px solid var(--divider-color); background: none; color: var(--primary-text-color); cursor: pointer; }
-  .act.done { border-color: var(--primary-color); color: var(--primary-color); }
-  .act:disabled { opacity: .5; cursor: default; }
+  .row.past { opacity: .55; }
+  .live { color: var(--primary-color); font-weight: 500; }
+  .wxgraph { width: 100%; height: auto; display: block; margin: 0 0 6px; }
+  .wxgraph .tline { fill: none; stroke: var(--warning-color, #f59e0b); stroke-width: 2; stroke-linejoin: round; }
+  .wxgraph .rain { fill: var(--info-color, #039be5); opacity: .7; }
+  .wxgraph text { font-size: 10px; fill: var(--secondary-text-color); }
+  .wxgraph .tlab { fill: var(--primary-text-color); font-weight: 500; }
+  .wxgraph .nowx { stroke: var(--primary-color); stroke-width: 1.5; stroke-dasharray: 3 2; }
+  .wxgraph .base { stroke: var(--divider-color); stroke-width: 1; }
+  /* Job tiles: the same look as the Household Management card's tiles (its BR-UI-11). */
+  button { font: inherit; color: inherit; cursor: pointer; border: none; background: none; }
+  .strip { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin: 4px 0 12px; }
+  .rt { display: flex; align-items: center; gap: 6px; padding: 8px 8px 8px 12px; border-radius: 12px; background: var(--secondary-background-color);
+    border-left: 4px solid var(--divider-color); min-width: 0; }
+  .rt.due, .rt.in_progress { border-left-color: var(--warning-color, #f59e0b); }
+  .rt.soon { border-left-color: color-mix(in srgb, var(--warning-color, #f59e0b) 45%, transparent); }
+  .rt.needed { border-left-color: var(--primary-color); }
+  .rt.overdue { border-left-color: var(--error-color, #db4437); }
+  .rt .main { flex: 1; min-width: 0; cursor: pointer; }
+  .rt .name { font-weight: 500; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 1.25; overflow-wrap: anywhere; }
+  .rt .sub { font-size: .85em; color: var(--secondary-text-color); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rt .sub.late { color: var(--error-color, #db4437); font-weight: 500; }
+  .rt .act-w { display: block; font-size: .7em; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--primary-color); line-height: 1.3; }
+  .tick { width: 36px; height: 36px; border-radius: 50%; border: 2px solid var(--divider-color); display: grid; place-items: center; font-size: 1.2em; flex: none; }
+  .tick:hover { border-color: var(--success-color, #43a047); color: var(--success-color, #43a047); }
+  .tick.snooze { width: 30px; height: 30px; font-size: .9em; --mdc-icon-size: 18px; color: var(--secondary-text-color); }
+  .tick.snooze:hover { border-color: var(--primary-color); color: var(--primary-color); }
+  .strip.routines .rt { background: transparent; border-top: 1px solid var(--divider-color); border-right: 1px solid var(--divider-color); border-bottom: 1px solid var(--divider-color); padding-top: 6px; padding-bottom: 6px; }
+  .sublane { display: flex; align-items: center; gap: 4px; margin: 8px 0 4px; font-size: .8em; font-weight: 700; letter-spacing: .04em; color: var(--secondary-text-color); --mdc-icon-size: 16px; }
   #toast { position: sticky; bottom: 0; margin-top: 8px; padding: 8px 12px; border-radius: 8px; background: var(--primary-text-color); color: var(--card-background-color); font-size: .9em; }
   #toast[hidden] { display: none; }
 `;
@@ -222,6 +340,7 @@ class ClayrCard extends HTMLElement {
     this._unsub = this._hass.connection.subscribeMessage((msg) => {
       if (msg.ready === false) return; // mid-reload: keep what's shown
       this._data = msg;
+      this._gone = pruneGone(this._gone || new Map(), msg.days, Date.now()); // BR-UI-10
       this._render();
     }, { type: `${DOMAIN}/subscribe` }).catch((err) => {
       this._unsub = null;
@@ -243,19 +362,20 @@ class ClayrCard extends HTMLElement {
   }
 
   async _act(act, id, name) {
-    if (!this._hass || this._pending?.has(id)) return;
-    this._pending = this._pending || new Set();
-    this._pending.add(id);
+    if (!this._hass || this._gone?.has(id)) return;
+    const job = findJob(this._data?.days, id) || { id };
+    // BR-UI-10: hide the tile now; it comes back only if the new days show it unchanged.
+    this._gone = this._gone || new Map();
+    this._gone.set(id, { key: jobKey(job), at: Date.now() });
     this._render();
-    const call = actionCall(act, { id });
+    const call = actionCall(act, job);
     try {
       await this._hass.callService(call.domain, call.service, call.data);
-      this._toast(act === "done" ? `Done: ${name}` : `Snoozed to tomorrow: ${name}`);
+      this._toast(act === "snooze" ? `Snoozed to tomorrow: ${name}` : job.stage_count && job.stage_number < job.stage_count ? `Ticked ${job.stage_name}: ${name}` : `Done: ${name}`);
     } catch (err) {
-      this._toast(`Couldn't ${act === "done" ? "mark" : "snooze"} ${name}: ${err?.message || err}`);
-    } finally {
-      this._pending.delete(id);
+      this._gone.delete(id);
       this._render();
+      this._toast(`Couldn't ${act === "snooze" ? "snooze" : "tick off"} ${name}: ${err?.message || err}`);
     }
   }
 
@@ -298,7 +418,7 @@ class ClayrCard extends HTMLElement {
     parts.push(`<div class="top"><div class="title">${esc(this._config.title || "Day planner")}</div>${people.length ? `<select id="filter">${options.join("")}</select>` : ""}</div>`);
 
     // Week strip (BR-UI-02).
-    parts.push(`<div class="strip">${days.map((d, i) => {
+    parts.push(`<div class="week">${days.map((d, i) => {
       const l = dayLabel(d), m = stripMarks(d);
       const marks = [m.events ? `📅${m.events}` : "", m.jobs ? `✓${m.jobs}` : ""].filter(Boolean).join(" ");
       return `<button class="day${i === this._sel ? " sel" : ""}" data-day="${i}" aria-label="${esc(l.long)}">
@@ -319,6 +439,7 @@ class ClayrCard extends HTMLElement {
       else if (w.rain_mm) bits.push(`${w.rain_mm} mm rain`);
       parts.push(`<div class="wxline">${esc(bits.join(", "))}</div>`);
     }
+    parts.push(this._graph(day));
 
     // Heads up (BR-UI-04).
     const hu = headsUp(day);
@@ -329,17 +450,13 @@ class ClayrCard extends HTMLElement {
     // Timeline (BR-UI-03).
     parts.push(`<h3>Events</h3>`);
     const allDay = day.events.filter((e) => e.all_day || (e.continues && e.last !== day.date));
-    const timed = day.events.filter((e) => !allDay.includes(e));
     if (!day.events.length) parts.push(`<div class="empty">No events</div>`);
     if (allDay.length) parts.push(`<div>${allDay.map((e) => `<span class="chip" title="${esc(eventTime(e, day.date))}">${esc(e.title)}</span>`).join("")}</div>`);
-    if (timed.length) {
-      const now = new Date();
-      let nowShown = !day.today;
-      for (const e of timed) {
-        if (!nowShown && e.start && new Date(e.start) > now) { parts.push(`<div class="now">now</div>`); nowShown = true; }
-        parts.push(`<div class="row"><div>${esc(e.title)}</div><div class="sub">${esc(eventTime(e, day.date))}${e.location ? ` · ${esc(e.location)}` : ""}</div></div>`);
-      }
-      if (!nowShown) parts.push(`<div class="now">now</div>`);
+    for (const item of timeline(day)) {
+      if (item.kind === "now") { parts.push(`<div class="now">now · ${esc(clock(new Date().toISOString()))}</div>`); continue; }
+      const e = item.ev;
+      const when = `${eventTime(e, day.date)}${e.location ? ` · ${e.location}` : ""}`;
+      parts.push(`<div class="row${item.past ? " past" : ""}"><div>${esc(e.title)}${item.live ? ' <span class="live">· on now</span>' : ""}</div><div class="sub">${esc(when)}</div></div>`);
     }
 
     // Jobs (BR-UI-06/07).
@@ -348,17 +465,19 @@ class ClayrCard extends HTMLElement {
     parts.push(`<h3>Jobs</h3>`);
     for (const s of jobs.sessions || []) {
       const ticks = s.total != null ? `${s.done ?? 0} of ${s.total} done` : "";
-      parts.push(`<div class="session"><div class="person">${esc(s.name)}</div><div class="sub">${esc(ticks)}</div>${s.jobs.map((j) => this._jobRow(j)).join("")}</div>`);
+      parts.push(`<div class="session"><div class="person">${esc(s.name)}</div><div class="sub">${esc(ticks)}</div>${this._tiles(s.jobs)}</div>`);
     }
     if (!groups.length && !(jobs.sessions || []).length) parts.push(`<div class="empty">No jobs${filter !== "all" && jobs.groups.length ? " for this person" : ""}</div>`);
     for (const g of groups) {
       const folded = foldRoutines(g);
       parts.push(`<div class="person">${esc(personLine(g))}</div>`);
-      if (folded.routine.length) {
-        parts.push(`<div class="room">Routine</div>${folded.routine.map((j) => this._jobRow(j, true)).join("")}`);
+      const routine = this._visible(folded.routine);
+      if (routine.length) {
+        parts.push(`<div class="sublane"><ha-icon icon="mdi:sync"></ha-icon>Routines</div>${this._tiles(routine, "routines")}`);
       }
       for (const r of folded.rooms) {
-        parts.push(`<div class="room">${esc(r.room || "No room")}</div>${r.jobs.map((j) => this._jobRow(j)).join("")}`);
+        const shown = this._visible(r.jobs);
+        if (shown.length) parts.push(`<div class="room">${esc(r.room || "No room")}</div>${this._tiles(shown)}`);
       }
     }
 
@@ -370,10 +489,44 @@ class ClayrCard extends HTMLElement {
     body.innerHTML = parts.join("");
   }
 
-  _jobRow(j, compact = false) {
-    const busy = this._pending?.has(j.id);
-    const buttons = jobActions(j).map((a) => `<button class="act ${a}" data-act="${a}" data-job="${esc(j.id)}" data-name="${esc(j.name)}"${busy ? " disabled" : ""}>${a === "done" ? "Done" : "Snooze"}</button>`).join("");
-    return `<div class="row jobrow"><div class="what job" data-entity="${esc(j.entity_id)}"><div${j.overdue ? ' class="over"' : ""}>${esc(j.name)}</div>${compact ? "" : `<div class="sub">${esc(jobDetail(j))}</div>`}</div>${buttons}</div>`;
+  // BR-UI-10: a tile tapped a moment ago stays hidden until the new days show it changed.
+  _visible(jobs) {
+    return jobs.filter((j) => j.about || !this._gone?.has(j.id));
+  }
+
+  _tiles(jobs, cls = "") {
+    const shown = this._visible(jobs);
+    return shown.length ? `<div class="strip ${cls}">${shown.map((j) => this._tile(j)).join("")}</div>` : "";
+  }
+
+  // BR-UI-06: a job as the Jobs card draws it: coloured left edge, name (the action small
+  // above the object), one status line, and the tick; Snooze beside it (BR-UI-09).
+  _tile(j) {
+    const name = j.object ? `<span class="act-w">${esc(j.action || "")}</span>${esc(j.object)}` : esc(j.name);
+    const acts = jobActions(j);
+    const tickLabel = j.stage_count ? `Tick off ${j.stage_name} for ${j.name}` : `Mark ${j.name} done`;
+    const buttons = [
+      acts.includes("snooze") ? `<button class="tick snooze" data-act="snooze" data-job="${esc(j.id)}" data-name="${esc(j.name)}" title="Snooze to tomorrow" aria-label="Snooze ${esc(j.name)} to tomorrow"><ha-icon icon="mdi:alarm-snooze"></ha-icon></button>` : "",
+      acts.includes("done") ? `<button class="tick" data-act="done" data-job="${esc(j.id)}" data-name="${esc(j.name)}" title="${j.stage_count ? esc(j.stage_name) : "Done"}" aria-label="${esc(tickLabel)}">✓</button>` : "",
+    ].join("");
+    return `<div class="rt ${esc(tileEdge(j))}"><div class="main" data-entity="${esc(j.entity_id)}" role="button" tabindex="0">
+      <div class="name">${name}</div><div class="sub${j.overdue ? " late" : ""}">${esc(tileStatus(j))}</div></div>${buttons}</div>`;
+  }
+
+  // BR-UI-11: the day's hourly forecast as a small graph, when the weather entity has one.
+  _graph(day) {
+    const g = hourlyGraph(day.hourly);
+    if (!g) return "";
+    const bars = g.bars.filter((b) => b.h).map((b) => `<rect class="rain" x="${b.x.toFixed(1)}" y="${b.y.toFixed(1)}" width="${b.w.toFixed(1)}" height="${b.h.toFixed(1)}" rx="1"><title>${esc(`${b.mm} mm`)}</title></rect>`).join("");
+    const labels = g.labels.map((l) => `<text x="${l.x.toFixed(1)}" y="${g.h - 4}" text-anchor="middle">${esc(l.text)}</text>`).join("");
+    const nx = day.today ? g.xAt(Date.now()) : null;
+    const nowLine = nx === null ? "" : `<line class="nowx" x1="${nx.toFixed(1)}" x2="${nx.toFixed(1)}" y1="8" y2="${g.base}"></line>`;
+    const rain = g.rain ? `, ${Math.round(g.rain * 10) / 10} mm rain` : "";
+    return `<svg class="wxgraph" viewBox="0 0 ${g.w} ${g.h}" role="img" aria-label="${esc(`Hourly forecast: ${g.lo.text} to ${g.hi.text}${rain}`)}">
+      <line class="base" x1="0" x2="${g.w}" y1="${g.base}" y2="${g.base}"></line>${bars}
+      <polyline class="tline" points="${g.line}"></polyline>${nowLine}
+      <text class="tlab" x="${g.hi.x.toFixed(1)}" y="${g.hi.y.toFixed(1)}" text-anchor="middle">${esc(g.hi.text)}</text>
+      <text class="tlab" x="${g.lo.x.toFixed(1)}" y="${g.lo.y.toFixed(1)}" text-anchor="middle">${esc(g.lo.text)}</text>${labels}</svg>`;
   }
 }
 
