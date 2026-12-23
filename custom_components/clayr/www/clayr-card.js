@@ -19,7 +19,7 @@
  * `customElements.get("clayr-card").logic` for tests/e2e/logic.js.
  */
 
-const VERSION = "0.3.0";
+const VERSION = "0.3.1";
 const DOMAIN = "clayr";
 const FILTER_KEY = "clayr-card:filter"; // BR-UI-05: per browser
 const HEADS_UP_MAX = 5; // BR-UI-04
@@ -146,11 +146,7 @@ const tileStatus = (job) => {
     const n = daysSince(job.raised);
     parts.push(n === null ? "Needed" : `${job.kind === "once" ? "Added" : "Raised"} ${agoText(n)}`);
   } else if (job.status !== "in_progress") parts.push("Due");
-  if (job.stage_count) {
-    if (job.stage_held) parts.push(job.stage_hold_reason || "On hold");
-    else if (job.stage_ready_at && new Date(job.stage_ready_at) > new Date()) parts.push(`${job.stage_name} ready ${clock(job.stage_ready_at)}`);
-    else parts.push(`${job.stage_name}${job.status === "in_progress" ? " next" : ""} (${job.stage_number} of ${job.stage_count})`);
-  }
+  if (job.stage_count) parts.push(`${job.stage_name}${job.status === "in_progress" ? " next" : ""} (${job.stage_number} of ${job.stage_count})`);
   return parts.join(" · ");
 };
 

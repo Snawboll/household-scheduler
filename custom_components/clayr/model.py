@@ -78,7 +78,10 @@ def _int(value: Any) -> int | None:
 
 
 def job_from_state(entity_id: str, state: str, attrs: dict[str, Any]) -> dict[str, Any] | None:
-    """A jobs-integration sensor as a plain job, or None if it isn't one (BR-JOB-01)."""
+    """A jobs-integration sensor as a plain job, or None if it isn't one (BR-JOB-01).
+
+    Reads only the attributes Household Management's integration API v1 lists.
+    """
     if not attrs.get("job_id"):
         return None
     return {
@@ -103,12 +106,7 @@ def job_from_state(entity_id: str, state: str, attrs: dict[str, Any]) -> dict[st
         "stage_name": attrs.get("stage_name"),
         "stage_number": attrs.get("stage_number"),
         "stage_count": attrs.get("stage_count"),
-        "stage_ready_at": attrs.get("stage_ready_at"),
-        "stage_held": bool(attrs.get("stage_held")),
-        "stage_hold_reason": attrs.get("stage_hold_reason"),
-        "stage_hold_until": attrs.get("stage_hold_until"),
         "timer_started": attrs.get("timer_started"),
-        "timer_by": attrs.get("timer_by"),
     }
 
 
@@ -335,20 +333,27 @@ def build_days(
             if start <= day <= last:
                 placed.setdefault(day, []).append(_public_job(job, about))
 
-    open_sessions = {s["id"]: s for s in sessions}
+    # BR-SES-01: a job's `session` attribute names the open session it's in (by name; an id
+    # is matched too).
+    def session_of(job: dict[str, Any]) -> str | None:
+        for s in sessions:
+            if job["session"] and job["session"] in (s["id"], s["name"]):
+                return s["id"]
+        return None
+
     days = []
     for offset in range(count):
         day = start + timedelta(days=offset)
         is_today = day == today
         day_jobs = placed.get(day, [])
         # BR-SES-01: on today, jobs in an open session show in its block instead.
-        in_session = [j for j in day_jobs if is_today and not j["about"] and j["session"] in open_sessions]
+        in_session = [j for j in day_jobs if is_today and not j["about"] and session_of(j)]
         loose = [j for j in day_jobs if j not in in_session]
         session_blocks = []
         if is_today:
             for s in sessions:
                 session_jobs = sorted(
-                    (j for j in in_session if j["session"] == s["id"]),
+                    (j for j in in_session if session_of(j) == s["id"]),
                     key=lambda j: (_job_rank(j), j["name"].casefold()),
                 )
                 session_blocks.append({**s, "jobs": session_jobs})

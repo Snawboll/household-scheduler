@@ -42,8 +42,11 @@ def _jobs_sensor(hass, object_id, kind, state, attrs):
     """A sensor of Household Management's in the entity registry, as the real one makes it."""
     from homeassistant.helpers import entity_registry as er
 
+    # Unique ids as Household Management's integration API v1 documents them.
+    key = object_id.replace("_", "")
+    unique_id = {"job": f"entry1_job_{key}_status", "sessions": "entry1_sessions", "session": f"entry1_session_{key}"}[kind]
     entry = er.async_get(hass).async_get_or_create(
-        "sensor", "household_management", f"test_{object_id}", suggested_object_id=object_id, translation_key=kind,
+        "sensor", "household_management", unique_id, suggested_object_id=object_id,
     )
     hass.states.async_set(entry.entity_id, state, attrs)
     return entry.entity_id
@@ -300,8 +303,12 @@ async def test_first_read_waits_for_home_assistant_to_start(hass, fakes):  # BR-
 async def test_jobs_are_found_by_their_integration(hass, fakes):  # BR-JOB-01
     from homeassistant.helpers import entity_registry as er
 
-    # Another integration's sensor with a job_id attribute isn't a job.
+    # Another integration's sensor with a job_id attribute isn't a job, and neither is a
+    # Household Management sensor whose unique id says it's something else.
     hass.states.async_set("sensor.lookalike", "due", _job_attrs("Lookalike"))
+    reg0 = er.async_get(hass)
+    other = reg0.async_get_or_create("sensor", "household_management", "entry1_something_else", suggested_object_id="other")
+    hass.states.async_set(other.entity_id, "due", _job_attrs("Other"))
     # A renamed job sensor still is one.
     reg = er.async_get(hass)
     reg.async_update_entity("sensor.mop", new_entity_id="sensor.kitchen_mop")

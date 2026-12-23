@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, time, timedelta, tzinfo
 import logging
+import re
 from typing import Any
 
 from homeassistant.core import HomeAssistant
@@ -19,20 +20,34 @@ from . import model
 
 _LOGGER = logging.getLogger(__name__)
 
-# BR-JOB-01/BR-SES-01: Household Management's entities are found by the integration that owns
-# them (the entity registry's platform) and the kind of entity it says they are (their
-# translation key), never by entity id, which the user can rename.
+# BR-JOB-01/BR-SES-01: Household Management's entities are found as its integration API v1
+# says (its docs/INTEGRATION_API.md): in the entity registry by platform and domain, with the
+# unique id saying what each is; never by entity id, which people rename.
 JOBS_PLATFORM = "household_management"
 JOB, SESSIONS, SESSION = "job", "sessions", "session"
+_KINDS = (
+    (JOB, re.compile(r"_job_[^_]+_status$")),
+    (SESSIONS, re.compile(r"_sessions$")),
+    (SESSION, re.compile(r"_session_[^_]+$")),
+)
+
+
+def entity_kind(unique_id: str) -> str | None:
+    """What a Household Management sensor is, from its unique id: "job", "sessions", "session"."""
+    for kind, pattern in _KINDS:
+        if pattern.search(unique_id or ""):
+            return kind
+    return None
 
 
 def jobs_entities(hass: HomeAssistant) -> dict[str, str]:
     """Household Management's sensors, entity id -> kind ("job", "sessions" or "session")."""
     out: dict[str, str] = {}
     for entry in er.async_get(hass).entities.values():
-        if (entry.platform == JOBS_PLATFORM and entry.domain == "sensor" and not entry.disabled_by
-                and entry.translation_key in (JOB, SESSIONS, SESSION)):
-            out[entry.entity_id] = entry.translation_key
+        if entry.platform == JOBS_PLATFORM and entry.domain == "sensor" and not entry.disabled_by:
+            kind = entity_kind(entry.unique_id)
+            if kind:
+                out[entry.entity_id] = kind
     return out
 
 

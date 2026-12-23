@@ -4,7 +4,9 @@ The small, stable piece of the Household Management dashboard card that other ca
 use. Clayr uses only what is written here (BR-UI-12/13). Anything else in the Jobs card is internal and
 may change at any time.
 
-The Household Management repository owns this contract; this copy says what Clayr expects of it.
+The master copy is Household Management's `docs/CARD_API.md` (version 1 shipped in its 0.28.0); this
+copy says what Clayr expects of it. Where they differ, the master copy wins and this one is fixed.
+Clayr also reads Household Management's entities only as its `docs/INTEGRATION_API.md` (v1) says.
 
 ## What's offered
 
@@ -31,7 +33,11 @@ Behaviour:
   rest of its actions.
 - The tick does what the Jobs tab's tick does (completes the job, or ticks the current stage of a staged
   job), with the same message and Undo. **Raise** shows on an idle ad hoc job, as on the Jobs tab.
-- Snooze (when asked for) calls `household_management.snooze_job` with `snooze-days`.
+- Snooze (when asked for) shows only on a job with a due date, as a round button left of the tick, and
+  calls `household_management.snooze_job` with `snooze-days`.
+- A staged job's stage opens its checklist, as on the Jobs tab.
+- Sheets and messages are drawn once per page at the top of the document, so a card that clips its
+  content can't cut them off.
 - Every action fires a `household-job-action` event from the tile, `bubbles: true, composed: true`, with
   `detail: { job_id, action, phase }`: `action` is `done`, `stage`, `raise` or `snooze`; `phase` is
   `start` when the tap is taken, then `done` or `error` when Home Assistant answers.

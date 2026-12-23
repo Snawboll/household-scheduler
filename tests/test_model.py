@@ -157,6 +157,9 @@ def test_jobs_in_an_open_session_show_in_its_block_on_today():  # BR-SES-01
     assert [j["name"] for j in day["jobs"]["sessions"][0]["jobs"]] == ["Mop"]
     assert day["summary"]["jobs"] == 2
     assert build(jobs, sessions=sessions)[1]["jobs"]["sessions"] == []
+    # The jobs integration names the session on the job; the name matches too.
+    by_name = [job("Mop", state="due", next_due=TODAY.isoformat(), session="Saturday tidy")]
+    assert [j["name"] for j in build(by_name, sessions=sessions)[0]["jobs"]["sessions"][0]["jobs"]] == ["Mop"]
 
 
 # ------------------------------------------------------------ BR-CAL
