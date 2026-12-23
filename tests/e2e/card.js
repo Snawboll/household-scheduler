@@ -316,18 +316,21 @@ renderCheck("BR-UI-13 without the Jobs card API, tapping a job opens its entity"
 });
 
 // Last, because it defines the Jobs card's tile for the rest of the run.
-renderCheck("BR-UI-12/13 with the Jobs card API v1, its tiles and details are used", async () => {
+renderCheck("BR-UI-12/13 with the Jobs card API v1, its tiles and details are used, even when it loads later", async () => {
   const opened = [];
   class FakeTile extends window.HTMLElement {
     static get apiVersion() { return 1; }
     static openJob(hass, id) { opened.push(id); return Promise.resolve(true); }
   }
-  window.customElements.define("household-job-tile", FakeTile);
+  // The card is drawn first with its own tiles; the Jobs card's script loads after it.
   const el = window.document.createElement("clayr-card");
   window.document.body.appendChild(el);
   el.setConfig({});
   const hass = fakeHass();
   el.hass = hass;
+  await tick();
+  ok(!el.shadowRoot.querySelector("household-job-tile"), "own tiles before the Jobs card loads");
+  window.customElements.define("household-job-tile", FakeTile);
   await tick();
   const tiles = [...el.shadowRoot.querySelectorAll("household-job-tile")];
   eq(tiles.map((t) => t.getAttribute("job-id")).sort(), ["bins", "mop", "x"]);

@@ -19,7 +19,7 @@
  * `customElements.get("clayr-card").logic` for tests/e2e/logic.js.
  */
 
-const VERSION = "0.3.1";
+const VERSION = "0.3.2";
 const DOMAIN = "clayr";
 const FILTER_KEY = "clayr-card:filter"; // BR-UI-05: per browser
 const HEADS_UP_MAX = 5; // BR-UI-04
@@ -324,6 +324,11 @@ class ClayrCard extends HTMLElement {
       this.shadowRoot.addEventListener("change", (e) => this._change(e));
       // BR-UI-12: the Jobs card's tile says when it starts and ends an action on a job.
       this.shadowRoot.addEventListener("household-job-action", (e) => this._jobAction(e.detail || {}));
+      // BR-UI-12: dashboards load the cards' scripts in any order, so if the Jobs card's script
+      // comes after this one, draw again with its tiles once it's there.
+      if (!jobsApi() && customElements.whenDefined) {
+        customElements.whenDefined(JOBS_TILE).then(() => this._render()).catch(() => {});
+      }
     }
   }
 
