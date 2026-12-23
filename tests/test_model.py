@@ -1,0 +1,263 @@
+"""The day-building rules in model.py, with made-up jobs, events and to-dos."""
+
+from __future__ import annotations
+
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from custom_components.clayr import model
+
+TZ = ZoneInfo("Australia/Sydney")
+TODAY = date(2026, 1, 10)
+
+
+def job(name="Job", **over):
+    attrs = {
+        "job_id": name.lower().replace(" ", "_"),
+        "friendly_name": name,
+        "kind": "recurring",
+        "every_days": 7,
+        "next_due": (TODAY + timedelta(days=2)).isoformat(),
+        "overdue": False,
+        "estimate_minutes": None,
+        "owner": None,
+        "assignee": None,
+        "room": None,
+        "routine": False,
+        "session": None,
+    }
+    state = over.pop("state", "soon")
+    attrs.update(over)
+    return model.job_from_state(f"sensor.{attrs['job_id']}", state, attrs)
+
+
+def build(jobs=(), events=(), todos=(), weather=None, sessions=(), people=(), start=None, count=7, names=None):
+    return model.build_days(
+        today=TODAY, jobs=list(jobs), events=list(events), todos=list(todos), weather=weather or {},
+        sessions=list(sessions), settings=model.Settings(people=list(people)),
+        names=names or {"person.alex": "Alex", "person.sam": "Sam"}, start=start, count=count,
+    )
+
+
+def names_on(days, i):
+    return [j["name"] for g in days[i]["jobs"]["groups"] for r in g["rooms"] for j in r["jobs"]]
+
+
+# ------------------------------------------------------------ BR-JOB
+
+
+def test_only_job_sensors_are_jobs():  # BR-JOB-01
+    assert model.job_from_state("sensor.temp", "21", {"friendly_name": "Temp"}) is None
+    j = job("Mop floors", owner="person.alex", room="Kitchen", estimate_minutes=20)
+    assert j["name"] == "Mop floors" and j["room"] == "Kitchen" and j["estimate"] == 20
+
+
+def test_only_routine_or_scheduled_jobs_go_on_a_day():  # BR-JOB-02
+    unscheduled = job("Sort boxes", kind="adhoc", every_days=None, next_due=None, state="needed")
+    once = job("Fix gate", kind="once", every_days=None, next_due=None, state="needed")
+    routine = job("Laundry", kind="adhoc", every_days=None, next_due=None, state="needed", routine=True)
+    adhoc_with_date = job("Clear gutters", kind="adhoc", every_days=None,
+                          next_due=(TODAY + timedelta(days=3)).isoformat(), state="needed")
+    days = build([unscheduled, once, routine, adhoc_with_date])
+    assert names_on(days, 0) == ["Laundry"]
+    assert names_on(days, 3) == ["Clear gutters"]
+    assert all("Sort boxes" not in names_on(days, i) and "Fix gate" not in names_on(days, i) for i in range(7))
+
+
+def test_person_is_next_time_person_then_owner_then_anyone():  # BR-JOB-03
+    assert job(owner="person.alex", assignee="person.sam")["person"] == "person.sam"
+    assert job(owner="person.alex")["person"] == "person.alex"
+    assert job()["person"] is None
+
+
+def test_overdue_due_and_in_progress_go_on_today():  # BR-JOB-04
+    overdue = job("Bins", state="due", overdue=True, next_due=(TODAY - timedelta(days=3)).isoformat())
+    due = job("Sheets", state="due", next_due=TODAY.isoformat())
+    started = job("Dishwasher", state="in_progress", next_due=TODAY.isoformat(), stage_count=3)
+    soon = job("Oven", state="soon", next_due=(TODAY + timedelta(days=2)).isoformat())
+    days = build([overdue, due, started, soon])
+    assert sorted(names_on(days, 0)) == ["Bins", "Dishwasher", "Sheets"]
+    assert names_on(days, 2) == ["Oven"]
+    bins = days[0]["jobs"]["groups"][0]["rooms"][0]["jobs"][0]
+    assert bins["name"] == "Bins" and bins["overdue"] is True
+
+
+def test_needed_job_with_a_later_due_date_goes_on_that_date():  # BR-JOB-04
+    j = job("Shed", kind="adhoc", every_days=None, state="needed", next_due=(TODAY + timedelta(days=4)).isoformat())
+    days = build([j])
+    assert names_on(days, 0) == [] and names_on(days, 4) == ["Shed"]
+
+
+def test_done_once_off_jobs_are_not_shown():  # BR-JOB-04
+    j = job("Fix gate", kind="once", every_days=None, state="done", next_due=TODAY.isoformat())
+    assert all(names_on(build([j]), i) == [] for i in range(7))
+
+
+def test_later_repeats_are_worked_out_and_marked_about():  # BR-JOB-05
+    j = job("Wipe benches", every_days=2, next_due=(TODAY + timedelta(days=1)).isoformat())
+    days = build([j])
+    on = [i for i in range(7) if names_on(days, i)]
+    assert on == [1, 3, 5]
+    first = days[1]["jobs"]["groups"][0]["rooms"][0]["jobs"][0]
+    later = days[3]["jobs"]["groups"][0]["rooms"][0]["jobs"][0]
+    assert first["about"] is False and later["about"] is True
+
+
+def test_repeats_of_an_overdue_job_count_from_today():  # BR-JOB-05
+    j = job("Vacuum", every_days=3, state="due", overdue=True, next_due=(TODAY - timedelta(days=5)).isoformat())
+    days = build([j])
+    assert [i for i in range(7) if names_on(days, i)] == [0, 3, 6]
+    assert days[3]["jobs"]["groups"][0]["rooms"][0]["jobs"][0]["overdue"] is False
+
+
+def test_groups_by_person_then_room():  # BR-JOB-06
+    jobs = [
+        job("A", state="due", next_due=TODAY.isoformat(), owner="person.sam", room="Lounge"),
+        job("B", state="due", next_due=TODAY.isoformat(), owner="person.alex", room="Laundry"),
+        job("C", state="due", next_due=TODAY.isoformat(), room="Kitchen"),
+        job("D", state="due", next_due=TODAY.isoformat(), owner="person.alex", room=None),
+        job("E", state="due", next_due=TODAY.isoformat(), owner="person.alex", room="Bathroom"),
+        job("F", state="due", next_due=TODAY.isoformat(), owner="person.zed"),
+    ]
+    groups = build(jobs, people=["person.sam", "person.alex"], names={"person.alex": "Alex", "person.sam": "Sam",
+                                                                       "person.zed": "Zed"})[0]["jobs"]["groups"]
+    assert [g["name"] for g in groups] == ["Sam", "Alex", "Zed", "Anyone"]
+    alex = groups[1]
+    assert [r["room"] for r in alex["rooms"]] == ["Bathroom", "Laundry", None]
+    assert alex["count"] == 3
+
+
+def test_order_within_a_room():  # BR-JOB-06
+    jobs = [
+        job("Zeta", state="due", next_due=TODAY.isoformat(), room="Kitchen"),
+        job("Alpha", state="due", overdue=True, next_due=(TODAY - timedelta(days=1)).isoformat(), room="Kitchen"),
+        job("Mid", state="in_progress", next_due=TODAY.isoformat(), room="Kitchen", stage_count=2),
+    ]
+    room = build(jobs)[0]["jobs"]["groups"][0]["rooms"][0]
+    assert [j["name"] for j in room["jobs"]] == ["Alpha", "Zeta", "Mid"]
+
+
+# ------------------------------------------------------------ BR-SES
+
+
+def test_jobs_in_an_open_session_show_in_its_block_on_today():  # BR-SES-01
+    jobs = [
+        job("Mop", state="due", next_due=TODAY.isoformat(), session="s1"),
+        job("Dust", state="due", next_due=TODAY.isoformat()),
+    ]
+    sessions = [{"id": "s1", "name": "Saturday tidy", "started": None, "done": 1, "total": 3}]
+    day = build(jobs, sessions=sessions)[0]
+    assert names_on([day], 0) == ["Dust"]
+    assert [j["name"] for j in day["jobs"]["sessions"][0]["jobs"]] == ["Mop"]
+    assert day["summary"]["jobs"] == 2
+    assert build(jobs, sessions=sessions)[1]["jobs"]["sessions"] == []
+
+
+# ------------------------------------------------------------ BR-CAL
+
+
+def test_events_are_read_with_their_times():  # BR-CAL-01
+    e = model.event_from_response("calendar.family", {
+        "summary": "Swimming", "location": "Pool", "start": "2026-01-10T09:00:00+11:00", "end": "2026-01-10T10:00:00+11:00",
+    }, TZ)
+    assert e["title"] == "Swimming" and e["location"] == "Pool" and not e["all_day"]
+    assert e["first"] == e["last"] == TODAY
+    assert model.event_from_response("calendar.family", {"summary": "No start"}, TZ) is None
+
+
+def test_events_cover_every_day_they_touch():  # BR-CAL-02
+    trip = model.event_from_response("c", {"summary": "Trip", "start": "2026-01-11", "end": "2026-01-14"}, TZ)
+    assert (trip["first"], trip["last"]) == (date(2026, 1, 11), date(2026, 1, 13))
+    late = model.event_from_response("c", {"summary": "Late", "start": "2026-01-10T22:00:00+11:00",
+                                           "end": "2026-01-11T00:00:00+11:00"}, TZ)
+    assert late["last"] == TODAY  # ending at midnight doesn't touch the next day
+    overnight = model.event_from_response("c", {"summary": "Overnight", "start": "2026-01-10T22:00:00+11:00",
+                                                "end": "2026-01-11T02:00:00+11:00"}, TZ)
+    days = build(events=[trip, overnight])
+    assert [e["title"] for e in days[1]["events"]] == ["Trip", "Overnight"]
+    assert [e["title"] for e in days[3]["events"]] == ["Trip"]
+    assert days[4]["events"] == []
+
+
+def test_all_day_events_first_then_by_start_and_continuing_marked():  # BR-CAL-03
+    mk = lambda title, s, e: model.event_from_response("c", {"summary": title, "start": s, "end": e}, TZ)  # noqa: E731
+    events = [
+        mk("Dinner", "2026-01-10T18:00:00+11:00", "2026-01-10T20:00:00+11:00"),
+        mk("Birthday", "2026-01-10", "2026-01-11"),
+        mk("Breakfast", "2026-01-10T08:00:00+11:00", "2026-01-10T09:00:00+11:00"),
+        mk("Night out", "2026-01-09T22:00:00+11:00", "2026-01-10T01:00:00+11:00"),
+    ]
+    day = build(events=events)[0]
+    assert [e["title"] for e in day["events"]] == ["Birthday", "Night out", "Breakfast", "Dinner"]
+    assert [e["continues"] for e in day["events"]] == [False, True, False, False]
+
+
+# ------------------------------------------------------------ BR-TODO
+
+
+def test_todos_with_due_dates_and_overdue_on_today():  # BR-TODO-01
+    items = [
+        model.todo_from_response("todo.admin", {"summary": "Renew rego", "due": "2026-01-12", "status": "needs_action"}, TZ),
+        model.todo_from_response("todo.admin", {"summary": "Post form", "due": "2026-01-08", "status": "needs_action"}, TZ),
+        model.todo_from_response("todo.admin", {"summary": "Call", "due": "2026-01-10T15:00:00+11:00"}, TZ),
+    ]
+    assert model.todo_from_response("todo.admin", {"summary": "No date", "status": "needs_action"}, TZ) is None
+    assert model.todo_from_response("todo.admin", {"summary": "Done", "due": "2026-01-12", "status": "completed"}, TZ) is None
+    days = build(todos=items)
+    assert [(t["title"], t["overdue"]) for t in days[0]["todos"]] == [("Post form", True), ("Call", False)]
+    assert [t["title"] for t in days[2]["todos"]] == ["Renew rego"]
+    assert days[0]["summary"]["overdue"] == 1
+
+
+# ------------------------------------------------------------ BR-WX
+
+
+def test_forecast_by_local_date():  # BR-WX-01
+    raw = [
+        {"datetime": "2026-01-09T13:00:00+00:00", "condition": "rainy", "temperature": 22.8, "templow": 17.1,
+         "precipitation": 7.3},
+        {"datetime": "2026-01-10T13:00:00+00:00", "condition": "sunny", "temperature": 30, "templow": 15},
+    ]
+    w = model.weather_from_response(raw, TZ)
+    assert w[TODAY] == {"condition": "rainy", "high": 22.8, "low": 17.1, "rain_mm": 7.3, "rain_chance": None}
+    assert w[date(2026, 1, 11)]["condition"] == "sunny"
+    assert build(weather=w)[0]["weather"]["condition"] == "rainy"
+
+
+# ------------------------------------------------------------ BR-DAY / BR-OUT
+
+
+def test_today_and_the_next_six_days_and_never_before_today():  # BR-DAY-01
+    days = build()
+    assert [d["date"] for d in days] == [(TODAY + timedelta(days=i)).isoformat() for i in range(7)]
+    assert days[0]["today"] and not days[1]["today"]
+    assert [d["date"] for d in build(start=TODAY - timedelta(days=3), count=2)] == ["2026-01-10", "2026-01-11"]
+    assert len(build(count=30)) == 7
+    assert [d["date"] for d in build(start=TODAY + timedelta(days=2), count=1)] == ["2026-01-12"]
+
+
+def test_day_summary():  # BR-DAY-03
+    e = model.event_from_response("c", {"summary": "Swim", "start": "2026-01-10T09:00:00+11:00",
+                                        "end": "2026-01-10T10:00:00+11:00"}, TZ)
+    jobs = [job("Bins", state="due", overdue=True, next_due="2026-01-09"), job("Dust", state="due", next_due="2026-01-10")]
+    s = build(jobs, events=[e])[0]["summary"]
+    assert s == {"events": 1, "jobs": 2, "overdue": 1, "todos": 0}
+
+
+@pytest.mark.parametrize(("summary", "line"), [
+    ({"events": 0, "jobs": 0, "todos": 0}, "Nothing planned"),
+    ({"events": 1, "jobs": 3, "todos": 0}, "1 event, 3 jobs"),
+    ({"events": 2, "jobs": 1, "todos": 2}, "2 events, 1 job, 2 to-dos"),
+])
+def test_today_line(summary, line):  # BR-OUT-03
+    assert model.today_line({"summary": summary}) == line
+
+
+def test_parsing_helpers():  # BR-CAL-01
+    assert model.parse_date("2026-01-10") == TODAY
+    assert model.parse_date("2026-01-10T08:00:00+11:00") == TODAY
+    assert model.parse_date("nonsense") is None
+    when, whole = model.parse_moment(datetime(2026, 1, 10, 8, 0), TZ)
+    assert whole is None and when.tzinfo is not None

@@ -1,0 +1,273 @@
+"""Clayr inside Home Assistant: setup, the readers, the action, the sensor and the websocket.
+
+Other integrations are faked: job sensors are plain states, and the read-only
+calendar, to-do and weather actions are registered here with made-up data.
+"""
+
+from __future__ import annotations
+
+from datetime import timedelta
+
+from homeassistant.const import EVENT_CALL_SERVICE
+from homeassistant.core import HomeAssistant, SupportsResponse
+from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.exceptions import ServiceValidationError
+from homeassistant.util import dt as dt_util
+import pytest
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.clayr.const import DOMAIN
+
+CAL = "calendar.family"
+TODO = "todo.admin"
+WEATHER = "weather.home"
+OPTIONS = {"calendars": [CAL], "todo_lists": [TODO], "weather": WEATHER, "people": ["person.alex", "person.sam"]}
+
+
+def _today():
+    return dt_util.now().date()
+
+
+def _job_attrs(name, **over):
+    attrs = {
+        "job_id": name.lower().replace(" ", ""), "friendly_name": name, "kind": "recurring", "every_days": 7,
+        "next_due": _today().isoformat(), "overdue": False, "estimate_minutes": 10, "owner": None, "assignee": None,
+        "room": "Kitchen", "routine": False, "session": None,
+    }
+    attrs.update(over)
+    return attrs
+
+
+def _ids(call):
+    eid = call.data["entity_id"]
+    return [eid] if isinstance(eid, str) else list(eid)
+
+
+def _at(day_offset, hour):
+    """A local time on today + day_offset, as Home Assistant's calendar returns it."""
+    return (dt_util.start_of_local_day() + timedelta(days=day_offset, hours=hour)).isoformat()
+
+
+class Fakes:
+    """The read-only actions other integrations would provide, with a call log."""
+
+    def __init__(self, hass: HomeAssistant) -> None:
+        self.events: list[dict] = []
+        self.items: list[dict] = []
+        self.forecast: list[dict] = []
+        self.fail_calendar = False
+        self.calls: list[str] = []
+        hass.services.async_register("calendar", "get_events", self._events, supports_response=SupportsResponse.ONLY)
+        hass.services.async_register("todo", "get_items", self._items, supports_response=SupportsResponse.ONLY)
+        hass.services.async_register("weather", "get_forecasts", self._forecast,
+                                     supports_response=SupportsResponse.ONLY)
+
+    async def _events(self, call):
+        self.calls.append("calendar.get_events")
+        if self.fail_calendar:
+            raise RuntimeError("calendar offline")
+        return {eid: {"events": self.events} for eid in _ids(call)}
+
+    async def _items(self, call):
+        self.calls.append("todo.get_items")
+        return {eid: {"items": self.items} for eid in _ids(call)}
+
+    async def _forecast(self, call):
+        self.calls.append("weather.get_forecasts")
+        return {eid: {"forecast": self.forecast} for eid in _ids(call)}
+
+
+@pytest.fixture
+async def fakes(hass):
+    hass.states.async_set("person.alex", "home", {"friendly_name": "Alex"})
+    hass.states.async_set("person.sam", "not_home", {"friendly_name": "Sam"})
+    hass.states.async_set(CAL, "off", {"friendly_name": "Family"})
+    hass.states.async_set(TODO, "2", {"friendly_name": "Admin"})
+    hass.states.async_set(WEATHER, "sunny", {"friendly_name": "Home"})
+    f = Fakes(hass)
+    today = _today()
+    f.events = [
+        {"summary": "Swimming", "start": _at(0, 9), "end": _at(0, 10)},
+        {"summary": "Birthday", "start": (today + timedelta(days=2)).isoformat(),
+         "end": (today + timedelta(days=3)).isoformat()},
+    ]
+    f.items = [{"summary": "Renew rego", "uid": "1", "status": "needs_action", "due": (today + timedelta(days=1)).isoformat()}]
+    f.forecast = [{"datetime": _at(0, 12), "condition": "sunny", "temperature": 28, "templow": 14}]
+    hass.states.async_set("sensor.mop", "due", _job_attrs("Mop", owner="person.alex"))
+    hass.states.async_set("sensor.bins", "due", _job_attrs(
+        "Bins", overdue=True, routine=True, next_due=(today - timedelta(days=1)).isoformat()))
+    hass.states.async_set("sensor.sort_boxes", "needed", _job_attrs(
+        "Sort boxes", kind="adhoc", every_days=None, next_due=None))
+    hass.states.async_set("sensor.temperature", "21", {"friendly_name": "Temperature"})
+    return f
+
+
+async def _setup(hass, options=None):
+    entry = MockConfigEntry(domain=DOMAIN, title="Day planner", data={}, options=options or OPTIONS)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    return entry
+
+
+async def _get_day(hass, **data):
+    return await hass.services.async_call(DOMAIN, "get_day", data, blocking=True, return_response=True)
+
+
+# ------------------------------------------------------------ BR-SET
+
+
+async def test_setup_from_the_ui(hass, fakes):  # BR-SET-01
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": "user"})
+    assert result["type"] is FlowResultType.FORM
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], OPTIONS)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["options"] == OPTIONS
+    await hass.async_block_till_done()
+    # Only once.
+    again = await hass.config_entries.flow.async_init(DOMAIN, context={"source": "user"})
+    assert again["type"] is FlowResultType.ABORT
+
+
+async def test_configure_changes_the_setup_and_reloads(hass, fakes):  # BR-SET-02
+    entry = await _setup(hass)
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    assert result["type"] is FlowResultType.FORM
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {**OPTIONS, "calendars": []})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    resp = await _get_day(hass)
+    assert resp["days"][0]["events"] == []
+
+
+# ------------------------------------------------------------ BR-OUT, BR-DAY, BR-JOB in HA
+
+
+async def test_get_day_returns_today(hass, fakes):  # BR-OUT-01 BR-DAY-01 BR-JOB-01
+    await _setup(hass)
+    resp = await _get_day(hass)
+    assert len(resp["days"]) == 1
+    day = resp["days"][0]
+    assert day["date"] == _today().isoformat() and day["today"]
+    assert [e["title"] for e in day["events"]] == ["Swimming"]
+    assert day["weather"]["condition"] == "sunny"
+    names = [j["name"] for g in day["jobs"]["groups"] for r in g["rooms"] for j in r["jobs"]]
+    assert sorted(names) == ["Bins", "Mop"]  # Sort boxes is neither routine nor scheduled
+    assert [g["name"] for g in day["jobs"]["groups"]] == ["Alex", "Anyone"]
+
+
+async def test_get_day_for_a_later_date_and_range(hass, fakes):  # BR-OUT-01
+    await _setup(hass)
+    resp = await _get_day(hass, date=(_today() + timedelta(days=1)).isoformat(), days=7)
+    assert len(resp["days"]) == 6  # stops at the sixth day ahead
+    assert [t["title"] for t in resp["days"][0]["todos"]] == ["Renew rego"]
+    with pytest.raises(ServiceValidationError):
+        await _get_day(hass, date=(_today() + timedelta(days=7)).isoformat())
+    with pytest.raises(ServiceValidationError):
+        await _get_day(hass, date=(_today() - timedelta(days=1)).isoformat())
+
+
+async def test_today_sensor(hass, fakes):  # BR-OUT-03
+    await _setup(hass)
+    state = hass.states.get("sensor.clayr_today")
+    assert state is not None
+    assert state.state == "1 event, 2 jobs"
+    assert state.attributes["overdue"] == 1 and state.attributes["jobs"] == 2
+
+
+async def test_a_job_change_updates_the_sensor(hass, fakes, freezer):  # BR-READ-02
+    await _setup(hass)
+    hass.states.async_set("sensor.dust", "due", _job_attrs("Dust"))
+    freezer.tick(timedelta(seconds=2))
+    from pytest_homeassistant_custom_component.common import async_fire_time_changed
+
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.clayr_today").state == "1 event, 3 jobs"
+
+
+async def test_open_sessions_on_today(hass, fakes):  # BR-SES-01
+    hass.states.async_set("sensor.household_sessions", "1", {"sessions": [{"id": "s1", "name": "Tidy", "started": None}]})
+    hass.states.async_set("sensor.household_session_tidy", "active", {
+        "session_id": "s1", "planned_minutes": 10, "available_minutes": 60, "remaining_minutes": 50, "done": 0, "total": 1,
+    })
+    hass.states.async_set("sensor.mop", "due", _job_attrs("Mop", owner="person.alex", session="s1"))
+    await _setup(hass)
+    day = (await _get_day(hass))["days"][0]
+    session = day["jobs"]["sessions"][0]
+    assert session["name"] == "Tidy" and session["total"] == 1
+    assert [j["name"] for j in session["jobs"]] == ["Mop"]
+
+
+# ------------------------------------------------------------ BR-READ
+
+
+async def test_only_read_only_actions_are_called(hass, fakes):  # BR-READ-01
+    called: list[str] = []
+    hass.bus.async_listen(EVENT_CALL_SERVICE, lambda e: called.append(f"{e.data['domain']}.{e.data['service']}"))
+    await _setup(hass)
+    await _get_day(hass, days=7)
+    await hass.async_block_till_done()
+    assert set(called) <= {"calendar.get_events", "todo.get_items", "weather.get_forecasts", "clayr.get_day"}
+
+
+async def test_a_failing_source_leaves_the_rest(hass, fakes):  # BR-READ-03
+    fakes.fail_calendar = True
+    await _setup(hass)
+    day = (await _get_day(hass))["days"][0]
+    assert day["events"] == []
+    assert day["weather"]["condition"] == "sunny" and day["jobs"]["count"] == 2
+
+
+async def test_a_missing_source_is_left_out(hass):  # BR-READ-03
+    await _setup(hass)  # no calendar, to-do or weather actions registered at all
+    day = (await _get_day(hass))["days"][0]
+    assert day["events"] == [] and day["todos"] == [] and day["weather"] is None
+
+
+async def test_calendar_change_reads_sources_again(hass, fakes, freezer):  # BR-READ-02
+    await _setup(hass)
+    before = fakes.calls.count("calendar.get_events")
+    hass.states.async_set(CAL, "on", {"friendly_name": "Family"})
+    freezer.tick(timedelta(seconds=2))
+    from pytest_homeassistant_custom_component.common import async_fire_time_changed
+
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert fakes.calls.count("calendar.get_events") == before + 1
+    freezer.tick(timedelta(minutes=6))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert fakes.calls.count("calendar.get_events") == before + 2
+
+
+# ------------------------------------------------------------ BR-OUT-02
+
+
+async def test_websocket_subscribe_sends_days_and_updates(hass, fakes, hass_ws_client, freezer):  # BR-OUT-02
+    entry = await _setup(hass)
+    client = await hass_ws_client(hass)
+    await client.send_json({"id": 1, "type": "clayr/subscribe"})
+    result = await client.receive_json()
+    assert result["success"]
+    first = await client.receive_json()
+    assert first["type"] == "event" and len(first["event"]["days"]) == 7
+    assert [p["name"] for p in first["event"]["people"]] == ["Alex", "Sam"]
+    # A reload keeps the subscription working.
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    msg = await client.receive_json()
+    while not msg["event"].get("ready"):
+        msg = await client.receive_json()
+    assert len(msg["event"]["days"]) == 7
+
+
+async def test_card_is_served(hass, fakes, hass_client):  # BR-UI-01
+    from homeassistant.setup import async_setup_component
+
+    assert await async_setup_component(hass, "http", {})
+    await _setup(hass)
+    client = await hass_client()
+    resp = await client.get("/clayr/clayr-card.js")
+    assert resp.status == 200
+    assert "clayr-card" in await resp.text()

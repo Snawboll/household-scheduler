@@ -1,0 +1,14 @@
+{
+  "entity": {
+    "sensor": {
+      "today": {
+        "default": "mdi:calendar-today"
+      }
+    }
+  },
+  "services": {
+    "get_day": {
+      "service": "mdi:calendar-search"
+    }
+  }
+}

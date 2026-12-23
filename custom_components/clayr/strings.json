@@ -1,0 +1,56 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Clayr day planner",
+        "description": "Pick what the day planner reads. It only reads these; it never changes them. Jobs and job sessions from Household Management are found by themselves: routine and scheduled jobs go on their days.",
+        "data": {
+          "calendars": "Calendars",
+          "todo_lists": "To-do lists (items with a due date show on that day)",
+          "weather": "Weather forecast",
+          "people": "People (in the order their jobs show)"
+        }
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "Clayr is already set up."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Clayr day planner",
+        "description": "Pick what the day planner reads. It only reads these; it never changes them. Jobs and job sessions from Household Management are found by themselves: routine and scheduled jobs go on their days.",
+        "data": {
+          "calendars": "Calendars",
+          "todo_lists": "To-do lists (items with a due date show on that day)",
+          "weather": "Weather forecast",
+          "people": "People (in the order their jobs show)"
+        }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "today": {
+        "name": "Today"
+      }
+    }
+  },
+  "services": {
+    "get_day": {
+      "name": "Get day",
+      "description": "Returns the planned day or days: events, jobs grouped by person and room, to-dos due and the forecast. Reads only.",
+      "fields": {
+        "date": {
+          "name": "Date",
+          "description": "The first day to return, from today to 6 days ahead. Default today."
+        },
+        "days": {
+          "name": "Days",
+          "description": "How many days to return, 1 to 7. Default 1."
+        }
+      }
+    }
+  }
+}

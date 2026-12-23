@@ -1,0 +1,88 @@
+# Clayr day planner: requirements
+
+This is the one spec. It describes how the integration and its card behave **now**. When behaviour changes, change the requirement here in the same commit: don't add "from version x" notes. Why things are the way they are lives in the commit history.
+
+Everything here is built. Ideas not built yet are under **Later** at the end.
+
+Each ID is either referenced by a test (in `tests/`) or listed in `tests/test_traceability.py` with the reason it isn't tested; that test fails if an ID is neither, or if a test names an ID that isn't here. IDs are never reused; gaps in the numbers are retired IDs.
+
+## Reading other integrations (BR-READ)
+| ID | Requirement |
+|---|---|
+| BR-READ-01 | Clayr only reads. It uses entities, their attributes and read-only actions (`calendar.get_events`, `todo.get_items`, `weather.get_forecasts`), imports no code from another integration and calls no action that changes anything. The card's Done and Snooze buttons (BR-UI-09) are the only way anything changes, and they call the jobs integration's own actions. |
+| BR-READ-02 | Calendars, to-do lists and the forecast are read when Clayr starts, every 5 minutes, at local midnight, and about a second after a chosen calendar, to-do list or weather entity changes. Jobs, sessions and people are read from their states each time a day is built, and a change to any of them sends new days to the card and the sensor within about a second. |
+| BR-READ-03 | A source that fails or isn't there (its action missing, an error) is left out and logged as a warning; everything else still shows. |
+
+## Setup (BR-SET)
+| ID | Requirement |
+|---|---|
+| BR-SET-01 | Clayr is set up once, from the UI (Settings › Devices & services › Add integration › Clayr day planner). Setup picks the calendars, the to-do lists, the weather entity and the people (in the order their jobs show). Each can be left empty. Jobs and sessions from Household Management are found by themselves. Nothing about a household is in the code. |
+| BR-SET-02 | **Configure** shows the same page, filled in with what's set. Saving it reloads the planner. |
+
+## Days (BR-DAY)
+| ID | Requirement |
+|---|---|
+| BR-DAY-01 | A day is built for today and each of the next 6 days, in local time. Nothing before today is built. |
+| BR-DAY-02 | A new day starts at local midnight: the sources are read again (BR-READ-02) and the days move on. |
+| BR-DAY-03 | Each day has a summary for the week strip: how many events, jobs (including ones in a session), overdue items (jobs and to-dos) and to-dos it has. |
+
+## Calendars (BR-CAL)
+| ID | Requirement |
+|---|---|
+| BR-CAL-01 | Events come from the chosen calendars, with title, location, start and end, and whether they're all day. An event with no start is left out. |
+| BR-CAL-02 | An event shows on every day it covers. An all-day event's end date is the day after its last day. A timed event ending exactly at midnight doesn't show on the next day. |
+| BR-CAL-03 | A day's events are all-day ones first, then by start time, then by title. A timed event that started on an earlier day is marked as continuing. |
+
+## Jobs (BR-JOB)
+| ID | Requirement |
+|---|---|
+| BR-JOB-01 | Every sensor with a `job_id` attribute (Household Management's job sensors) is a job; new jobs appear without any setup. Each brings its name, kind, status, next due date, overdue flag, repeat interval, estimate, owner, next-time person, room, routine label, session, stage and timer attributes. |
+| BR-JOB-02 | A job goes on a day only if it's **routine** (the Routine label) or **scheduled** (it has a due date, or repeats). A job with neither, such as a raised ad hoc job with no due date, isn't on any day. There's no time budget: jobs aren't moved between days to fit anyone's time. |
+| BR-JOB-03 | A job is the next-time person's if set, otherwise its owner's, otherwise **Anyone**'s. |
+| BR-JOB-04 | Overdue, due, in-progress and needed jobs show on today, except a needed job with a later due date, which shows on that date. Other jobs show on their due date (today if it's past). A done once-off job isn't shown. |
+| BR-JOB-05 | A repeating job's later repeats in the 7 days are worked out from its interval, counted from the day it shows on, and marked **about**. A worked-out repeat is never overdue. |
+| BR-JOB-06 | A day's jobs are grouped by person (setup's people in setup's order, then anyone else by name, then Anyone), and within a person by room (by name, No room last). Within a room: overdue, then due, in progress, needed, then the rest, then worked-out repeats; ties by name. Each person's group says how many jobs it has. |
+
+## Sessions (BR-SES)
+| ID | Requirement |
+|---|---|
+| BR-SES-01 | On today, each open Household Management session (from `sensor.household_sessions`, with its own sensor's ticks) shows as one block with its name, how many of its jobs are done, and the jobs in it that are on today; those jobs aren't repeated in the person groups. Sessions don't show on later days. |
+
+## To-dos (BR-TODO)
+| ID | Requirement |
+|---|---|
+| BR-TODO-01 | Open items with a due date in the chosen to-do lists show on their due day; overdue ones show on today, marked overdue, first. Items with no due date, and completed items, aren't shown. |
+
+## Weather (BR-WX)
+| ID | Requirement |
+|---|---|
+| BR-WX-01 | The chosen weather entity's daily forecast gives each day its condition, high, low, rain amount and rain chance, matched to the local date. A day past the forecast has none. |
+
+## Outputs (BR-OUT)
+| ID | Requirement |
+|---|---|
+| BR-OUT-01 | `clayr.get_day` (optional `date`, today to 6 days ahead; optional `days`, 1 to 7, default 1, stopping at the sixth day ahead) returns `{"days": [...]}` as response data, each day as the card gets it. A date outside the range is refused. |
+| BR-OUT-02 | The websocket command `clayr/subscribe` sends the 7 days and the setup's people straight away and again whenever they change. It keeps working after Configure reloads the planner. |
+| BR-OUT-03 | `sensor.clayr_today` says today in one line ("3 events, 5 jobs, 2 to-dos", or "Nothing planned"), with the date and the counts as attributes. |
+
+## Card (BR-UI)
+| ID | Requirement |
+|---|---|
+| BR-UI-01 | The card (`custom:clayr-card`) ships with the integration, is served at `/clayr/clayr-card.js` and is added to the dashboard resources with the version in its URL. |
+| BR-UI-02 | A week strip of 7 days at the top, each with its weekday ("Today" for today), date, weather (icon and high) and marks for events, jobs and anything overdue. Tapping a day shows it below. |
+| BR-UI-03 | The day shows its date and weather, then its events: all-day ones as chips, timed ones in order with their times ("9am–10am", "from 8pm", "until 11am") and location. On today a "now" line sits between past and coming events. |
+| BR-UI-04 | On today, **Heads up** lists overdue jobs and overdue to-dos, at most five, then "and N more". |
+| BR-UI-05 | A person filter (Everyone or one of setup's people) shows that person's jobs and Anyone's; events and to-dos stay. The choice is kept per browser; `person:` in the card's options sets where it starts. |
+| BR-UI-06 | Jobs show as open sessions first, then each person's group ("Alex · 3 jobs") by room. Each job shows its name and a second line with its estimate (if it has one), its stage, a running timer, "about" and "overdue". Tapping a job's name opens its own entity's details. |
+| BR-UI-07 | A person's routine jobs show together under **Routine** first, one short line each; an overdue routine job stays in its room. |
+| BR-UI-08 | **To-dos due** lists the day's to-dos with their list's name and time, overdue ones marked. |
+| BR-UI-09 | Each job on its day has a **Done** button, which calls `household_management.complete_job`, and, if it has a due date or repeats, a **Snooze** button, which calls `household_management.snooze_job` with 1 day. A worked-out ("about") repeat has neither. The buttons are disabled while the call runs, and a short message says what happened or what went wrong. |
+
+## Non-functional (NFR)
+| ID | Requirement |
+|---|---|
+| NFR-01 | Everything the card shows from Home Assistant (titles, names, rooms) is escaped, never put in as HTML. |
+
+## Later
+
+From the design (household wiki, Projects › Day planner): the scheduler and the weekly rhythm (phase 2); Next stage, Skip and Timer on the card, and starting a block as a session (phase 3); money, shopping and house (phase 4); getting ready for events (phase 5); Google Calendar output (parked).

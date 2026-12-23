@@ -1,0 +1,14 @@
+get_day:
+  fields:
+    date:
+      example: "2026-01-10"
+      selector:
+        date:
+    days:
+      example: "1"
+      default: 1
+      selector:
+        number:
+          min: 1
+          max: 7
+          mode: box

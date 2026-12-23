@@ -1,0 +1,385 @@
+/*
+ * Clayr day planner card: a week strip of today and the next 6 days, and the
+ * chosen day top to bottom: heads up (today), the timeline of events, jobs
+ * (open sessions, then routine and scheduled jobs by person and room), and
+ * to-dos due.
+ *
+ * Clayr reads only (BR-READ-01): the card subscribes to `clayr/subscribe`.
+ * The one thing it changes is a job, when someone taps Done or Snooze on it,
+ * and then only through the jobs integration's own actions (BR-UI-09).
+ * Tapping a job's name opens its own entity's details.
+ *
+ * Options: `person: person.x` starts filtered to that person; `title`.
+ * Plain web component, no build step and no external imports. The rules for
+ * what shows where are pure functions near the top, exposed as
+ * `customElements.get("clayr-card").logic` for tests/e2e/logic.js.
+ */
+
+const VERSION = "0.1.0";
+const DOMAIN = "clayr";
+const FILTER_KEY = "clayr-card:filter"; // BR-UI-05: per browser
+const HEADS_UP_MAX = 5; // BR-UI-04
+const JOBS_DOMAIN = "household_management";
+const SNOOZE_DAYS = 1; // BR-UI-09: Snooze moves a job to tomorrow
+
+// ------------------------------------------------------------ pure rules
+
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+
+// 45 -> "45 min", 70 -> "1 h 10 min", 120 -> "2 h".
+const duration = (minutes) => {
+  const m = Math.round(minutes || 0);
+  const h = Math.floor(m / 60), r = m % 60;
+  return h ? (r ? `${h} h ${r} min` : `${h} h`) : `${r} min`;
+};
+
+// A local date from "YYYY-MM-DD" (not UTC midnight, which is the day before here).
+const localDate = (iso) => {
+  const [y, mo, d] = iso.split("-").map(Number);
+  return new Date(y, mo - 1, d);
+};
+
+const WEATHER = {
+  "clear-night": "🌙", cloudy: "☁️", exceptional: "⚠️", fog: "🌫️", hail: "🌨️", lightning: "🌩️",
+  "lightning-rainy": "⛈️", partlycloudy: "⛅", pouring: "🌧️", rainy: "🌦️", snowy: "❄️", "snowy-rainy": "🌨️",
+  sunny: "☀️", windy: "💨", "windy-variant": "💨",
+};
+const weatherEmoji = (condition) => WEATHER[condition] || "";
+
+// BR-UI-02: a day's label in the strip and its header.
+const dayLabel = (day) => {
+  const d = localDate(day.date);
+  const weekday = d.toLocaleDateString("en-AU", { weekday: "short" });
+  return { weekday, number: d.getDate(), long: `${day.today ? "Today, " : ""}${d.toLocaleDateString("en-AU", { weekday: "long", day: "numeric", month: "short" })}` };
+};
+
+// BR-UI-02: the week strip's marks for one day.
+const stripMarks = (day) => {
+  const s = day.summary;
+  return {
+    events: s.events,
+    jobs: s.jobs,
+    overdue: s.overdue > 0,
+    weather: day.weather ? `${weatherEmoji(day.weather.condition)}${day.weather.high != null ? ` ${Math.round(day.weather.high)}°` : ""}` : "",
+  };
+};
+
+const clock = (iso) => {
+  const d = new Date(iso);
+  return d.toLocaleTimeString("en-AU", { hour: "numeric", minute: d.getMinutes() ? "2-digit" : undefined }).replace(/\s/g, "").toLowerCase();
+};
+
+// BR-UI-03: "All day", "9am–10:30am", "from 8pm" (continues past the day), "until 11am" (started before it).
+const eventTime = (ev, dayIso) => {
+  if (ev.all_day) return ev.first !== ev.last ? `All day (${ev.first === dayIso ? "starts" : ev.last === dayIso ? "ends" : "continues"})` : "All day";
+  const endsLater = ev.last !== dayIso;
+  if (ev.continues && endsLater) return "All day (continues)";
+  if (ev.continues) return `until ${clock(ev.end)}`;
+  if (endsLater) return `from ${clock(ev.start)}`;
+  return ev.end && ev.end !== ev.start ? `${clock(ev.start)}–${clock(ev.end)}` : clock(ev.start);
+};
+
+// BR-UI-06: "Alex · 3 jobs".
+const personLine = (group) => `${group.name} · ${group.count} job${group.count === 1 ? "" : "s"}`;
+
+// BR-UI-07: a person's routine jobs show together first, one short line each; the rest by room.
+const foldRoutines = (group) => {
+  const routine = [];
+  const rooms = [];
+  for (const room of group.rooms) {
+    const rest = room.jobs.filter((j) => {
+      if (j.routine && !j.overdue) { routine.push(j); return false; }
+      return true;
+    });
+    if (rest.length) rooms.push({ room: room.room, jobs: rest });
+  }
+  return { routine, rooms };
+};
+
+// BR-UI-05: a person filter keeps that person's jobs and Anyone's; everything else stays.
+const filterGroups = (groups, person) => (!person || person === "all")
+  ? groups
+  : groups.filter((g) => g.person === person || g.person === null);
+
+// BR-UI-04: today's heads up: overdue jobs, then overdue to-dos, at most five lines.
+const headsUp = (day) => {
+  if (!day.today) return { items: [], more: 0 };
+  const items = [];
+  for (const g of day.jobs.groups) for (const r of g.rooms) for (const j of r.jobs) if (j.overdue) items.push({ kind: "job", text: `${j.name} is overdue`, job: j });
+  for (const t of day.todos) if (t.overdue) items.push({ kind: "todo", text: `${t.title} was due ${localDate(t.due_date).toLocaleDateString("en-AU", { weekday: "short", day: "numeric", month: "short" })}` });
+  return { items: items.slice(0, HEADS_UP_MAX), more: Math.max(0, items.length - HEADS_UP_MAX) };
+};
+
+// BR-UI-06: a job's second line: estimate (if it has one), stage, timer, "about", overdue.
+const jobDetail = (job) => {
+  const parts = [];
+  if (job.estimate) parts.push(duration(job.estimate));
+  if (job.stage_count) {
+    if (job.stage_held) parts.push(job.stage_hold_reason || "On hold");
+    else if (job.stage_ready_at && new Date(job.stage_ready_at) > new Date()) parts.push(`${job.stage_name} after ${clock(job.stage_ready_at)}`);
+    else parts.push(`${job.stage_name} (${job.stage_number} of ${job.stage_count})`);
+  }
+  if (job.timer_started) parts.push("timer running");
+  if (job.about) parts.push("about");
+  if (job.overdue) parts.push("overdue");
+  else if (job.status === "needed") parts.push("needed");
+  return parts.join(" · ");
+};
+
+// BR-UI-09: which buttons a job's row has. None on a worked-out ("about") repeat, which
+// isn't a real due date yet; Snooze only where the job has a due date to move.
+const jobActions = (job) => {
+  if (job.about) return [];
+  const acts = ["done"];
+  if (job.next_due || job.kind === "recurring") acts.push("snooze");
+  return acts;
+};
+
+// BR-UI-09: the jobs integration's action for a button.
+const actionCall = (act, job) => act === "done"
+  ? { domain: JOBS_DOMAIN, service: "complete_job", data: { job: job.id } }
+  : { domain: JOBS_DOMAIN, service: "snooze_job", data: { job: job.id, days: SNOOZE_DAYS } };
+
+const LOGIC = { duration, localDate, weatherEmoji, dayLabel, stripMarks, eventTime, personLine, foldRoutines, filterGroups, headsUp, jobDetail, jobActions, actionCall, esc };
+
+// ------------------------------------------------------------ the card
+
+const STYLE = `
+  :host { display: block; }
+  ha-card { padding: 12px 12px 16px; }
+  .top { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+  .title { font-size: 1.2em; font-weight: 500; }
+  select { font: inherit; padding: 4px 6px; border-radius: 6px; border: 1px solid var(--divider-color); background: var(--card-background-color); color: var(--primary-text-color); }
+  .strip { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; margin-bottom: 12px; }
+  .day { border: 1px solid var(--divider-color); border-radius: 8px; padding: 6px 2px; text-align: center; cursor: pointer; background: none; color: inherit; font: inherit; }
+  .day.sel { border-color: var(--primary-color); background: color-mix(in srgb, var(--primary-color) 12%, transparent); }
+  .day .wd { font-size: .75em; color: var(--secondary-text-color); }
+  .day .num { font-size: 1.1em; font-weight: 500; }
+  .day .wx, .day .marks { font-size: .7em; color: var(--secondary-text-color); min-height: 1.2em; }
+  .dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--error-color); vertical-align: middle; }
+  .head { font-size: 1.1em; font-weight: 500; }
+  .wxline { color: var(--secondary-text-color); margin-bottom: 8px; }
+  h3 { font-size: .85em; text-transform: uppercase; letter-spacing: .05em; color: var(--secondary-text-color); margin: 14px 0 6px; font-weight: 500; }
+  .row { padding: 6px 0; border-bottom: 1px solid var(--divider-color); }
+  .row:last-child { border-bottom: none; }
+  .row .sub { font-size: .85em; color: var(--secondary-text-color); }
+  .job { cursor: pointer; }
+  .over { color: var(--error-color); }
+  .person { font-weight: 500; margin-top: 8px; }
+  .room { font-size: .8em; color: var(--secondary-text-color); margin: 6px 0 0; }
+  .session { border-left: 3px solid var(--primary-color); padding-left: 8px; margin-bottom: 8px; }
+  .chip { display: inline-block; padding: 2px 8px; border-radius: 10px; background: var(--secondary-background-color); margin: 0 4px 4px 0; font-size: .9em; }
+  .now { border-top: 2px solid var(--primary-color); margin: 2px 0; font-size: .7em; color: var(--primary-color); }
+  .heads { background: color-mix(in srgb, var(--error-color) 10%, transparent); border-radius: 8px; padding: 6px 10px; }
+  .empty { color: var(--secondary-text-color); padding: 6px 0; }
+  .jobrow { display: flex; align-items: center; gap: 8px; }
+  .jobrow .what { flex: 1; min-width: 0; cursor: pointer; }
+  .act { font: inherit; font-size: .85em; padding: 4px 10px; border-radius: 14px; border: 1px solid var(--divider-color); background: none; color: var(--primary-text-color); cursor: pointer; }
+  .act.done { border-color: var(--primary-color); color: var(--primary-color); }
+  .act:disabled { opacity: .5; cursor: default; }
+  #toast { position: sticky; bottom: 0; margin-top: 8px; padding: 8px 12px; border-radius: 8px; background: var(--primary-text-color); color: var(--card-background-color); font-size: .9em; }
+  #toast[hidden] { display: none; }
+`;
+
+class ClayrCard extends HTMLElement {
+  static get logic() { return LOGIC; }
+
+  setConfig(config) {
+    this._config = { ...(config || {}) };
+    this._sel = this._sel || 0;
+    this._filter = this._loadFilter();
+    if (!this.shadowRoot) {
+      this.attachShadow({ mode: "open" });
+      this.shadowRoot.innerHTML = `<style>${STYLE}</style><ha-card><div id="body"><div class="empty">Loading the day planner…</div></div><div id="toast" hidden></div></ha-card>`;
+      this.shadowRoot.addEventListener("click", (e) => this._click(e));
+      this.shadowRoot.addEventListener("change", (e) => this._change(e));
+    }
+  }
+
+  set hass(hass) {
+    const first = !this._hass;
+    this._hass = hass;
+    if (first || (!this._unsub && !this._subscribing)) this._subscribe();
+  }
+
+  connectedCallback() { if (this._hass && !this._unsub) this._subscribe(); }
+
+  disconnectedCallback() {
+    if (this._unsub) { this._unsub.then((u) => u && u()).catch(() => {}); this._unsub = null; }
+  }
+
+  getCardSize() { return 8; }
+
+  static getStubConfig() { return {}; }
+
+  _loadFilter() {
+    try { return localStorage.getItem(FILTER_KEY) || this._config.person || "all"; } catch (e) { return this._config.person || "all"; }
+  }
+
+  _subscribe() {
+    if (!this._hass?.connection || this._subscribing) return;
+    this._subscribing = true;
+    this._unsub = this._hass.connection.subscribeMessage((msg) => {
+      if (msg.ready === false) return; // mid-reload: keep what's shown
+      this._data = msg;
+      this._render();
+    }, { type: `${DOMAIN}/subscribe` }).catch((err) => {
+      this._unsub = null;
+      this._error = err?.message || "Clayr isn't set up";
+      this._render();
+      return null;
+    }).finally(() => { this._subscribing = false; });
+  }
+
+  _click(e) {
+    const actBtn = e.target.closest("[data-act]");
+    if (actBtn) { this._act(actBtn.dataset.act, actBtn.dataset.job, actBtn.dataset.name); return; }
+    const dayBtn = e.target.closest("[data-day]");
+    if (dayBtn) { this._sel = Number(dayBtn.dataset.day); this._render(); return; }
+    const job = e.target.closest("[data-entity]");
+    if (job) {
+      this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId: job.dataset.entity }, bubbles: true, composed: true }));
+    }
+  }
+
+  async _act(act, id, name) {
+    if (!this._hass || this._pending?.has(id)) return;
+    this._pending = this._pending || new Set();
+    this._pending.add(id);
+    this._render();
+    const call = actionCall(act, { id });
+    try {
+      await this._hass.callService(call.domain, call.service, call.data);
+      this._toast(act === "done" ? `Done: ${name}` : `Snoozed to tomorrow: ${name}`);
+    } catch (err) {
+      this._toast(`Couldn't ${act === "done" ? "mark" : "snooze"} ${name}: ${err?.message || err}`);
+    } finally {
+      this._pending.delete(id);
+      this._render();
+    }
+  }
+
+  _toast(text) {
+    const t = this.shadowRoot?.getElementById("toast");
+    if (!t) return;
+    t.textContent = text;
+    t.hidden = false;
+    clearTimeout(this._toastTimer);
+    this._toastTimer = setTimeout(() => { t.hidden = true; }, 4000);
+  }
+
+  _change(e) {
+    if (e.target.id === "filter") {
+      this._filter = e.target.value;
+      try { localStorage.setItem(FILTER_KEY, this._filter); } catch (err) { /* private mode */ }
+      this._render();
+    }
+  }
+
+  _listName(entityId) {
+    return this._hass?.states?.[entityId]?.attributes?.friendly_name || entityId;
+  }
+
+  _render() {
+    const body = this.shadowRoot?.getElementById("body");
+    if (!body) return;
+    if (this._error && !this._data) { body.innerHTML = `<div class="empty">${esc(this._error)}</div>`; return; }
+    if (!this._data?.days) return;
+    const days = this._data.days;
+    if (this._sel >= days.length) this._sel = 0;
+    const day = days[this._sel];
+    const people = this._data.people || [];
+    const filter = this._filter;
+    const parts = [];
+
+    // Top: title and the person filter (BR-UI-05).
+    const options = [`<option value="all"${filter === "all" ? " selected" : ""}>Everyone</option>`]
+      .concat(people.map((p) => `<option value="${esc(p.person)}"${filter === p.person ? " selected" : ""}>${esc(p.name)}</option>`));
+    parts.push(`<div class="top"><div class="title">${esc(this._config.title || "Day planner")}</div>${people.length ? `<select id="filter">${options.join("")}</select>` : ""}</div>`);
+
+    // Week strip (BR-UI-02).
+    parts.push(`<div class="strip">${days.map((d, i) => {
+      const l = dayLabel(d), m = stripMarks(d);
+      const marks = [m.events ? `📅${m.events}` : "", m.jobs ? `✓${m.jobs}` : ""].filter(Boolean).join(" ");
+      return `<button class="day${i === this._sel ? " sel" : ""}" data-day="${i}" aria-label="${esc(l.long)}">
+        <div class="wd">${esc(d.today ? "Today" : l.weekday)}</div><div class="num">${l.number}</div>
+        <div class="wx">${esc(m.weather)}</div>
+        <div class="marks">${esc(marks)} ${m.overdue ? '<span class="dot" title="Overdue"></span>' : ""}</div>
+      </button>`;
+    }).join("")}</div>`);
+
+    // Header and weather.
+    const label = dayLabel(day);
+    parts.push(`<div class="head">${esc(label.long)}</div>`);
+    if (day.weather) {
+      const w = day.weather;
+      const bits = [`${weatherEmoji(w.condition)} ${w.condition || ""}`.trim()];
+      if (w.high != null) bits.push(`${Math.round(w.high)}°${w.low != null ? ` / ${Math.round(w.low)}°` : ""}`);
+      if (w.rain_chance != null) bits.push(`${Math.round(w.rain_chance)}% rain`);
+      else if (w.rain_mm) bits.push(`${w.rain_mm} mm rain`);
+      parts.push(`<div class="wxline">${esc(bits.join(", "))}</div>`);
+    }
+
+    // Heads up (BR-UI-04).
+    const hu = headsUp(day);
+    if (hu.items.length) {
+      parts.push(`<h3>Heads up</h3><div class="heads">${hu.items.map((x) => `<div class="row${x.job ? " job" : ""}"${x.job ? ` data-entity="${esc(x.job.entity_id)}"` : ""}>${esc(x.text)}</div>`).join("")}${hu.more ? `<div class="row sub">and ${hu.more} more</div>` : ""}</div>`);
+    }
+
+    // Timeline (BR-UI-03).
+    parts.push(`<h3>Events</h3>`);
+    const allDay = day.events.filter((e) => e.all_day || (e.continues && e.last !== day.date));
+    const timed = day.events.filter((e) => !allDay.includes(e));
+    if (!day.events.length) parts.push(`<div class="empty">No events</div>`);
+    if (allDay.length) parts.push(`<div>${allDay.map((e) => `<span class="chip" title="${esc(eventTime(e, day.date))}">${esc(e.title)}</span>`).join("")}</div>`);
+    if (timed.length) {
+      const now = new Date();
+      let nowShown = !day.today;
+      for (const e of timed) {
+        if (!nowShown && e.start && new Date(e.start) > now) { parts.push(`<div class="now">now</div>`); nowShown = true; }
+        parts.push(`<div class="row"><div>${esc(e.title)}</div><div class="sub">${esc(eventTime(e, day.date))}${e.location ? ` · ${esc(e.location)}` : ""}</div></div>`);
+      }
+      if (!nowShown) parts.push(`<div class="now">now</div>`);
+    }
+
+    // Jobs (BR-UI-06/07).
+    const jobs = day.jobs;
+    const groups = filterGroups(jobs.groups, filter);
+    parts.push(`<h3>Jobs</h3>`);
+    for (const s of jobs.sessions || []) {
+      const ticks = s.total != null ? `${s.done ?? 0} of ${s.total} done` : "";
+      parts.push(`<div class="session"><div class="person">${esc(s.name)}</div><div class="sub">${esc(ticks)}</div>${s.jobs.map((j) => this._jobRow(j)).join("")}</div>`);
+    }
+    if (!groups.length && !(jobs.sessions || []).length) parts.push(`<div class="empty">No jobs${filter !== "all" && jobs.groups.length ? " for this person" : ""}</div>`);
+    for (const g of groups) {
+      const folded = foldRoutines(g);
+      parts.push(`<div class="person">${esc(personLine(g))}</div>`);
+      if (folded.routine.length) {
+        parts.push(`<div class="room">Routine</div>${folded.routine.map((j) => this._jobRow(j, true)).join("")}`);
+      }
+      for (const r of folded.rooms) {
+        parts.push(`<div class="room">${esc(r.room || "No room")}</div>${r.jobs.map((j) => this._jobRow(j)).join("")}`);
+      }
+    }
+
+    // To-dos due (BR-UI-08).
+    if (day.todos.length) {
+      parts.push(`<h3>To-dos due</h3>${day.todos.map((t) => `<div class="row"><div${t.overdue ? ' class="over"' : ""}>${esc(t.title)}</div><div class="sub">${esc(this._listName(t.list))}${t.due_time ? ` · ${esc(clock(t.due_time))}` : ""}${t.overdue ? " · overdue" : ""}</div></div>`).join("")}`);
+    }
+
+    body.innerHTML = parts.join("");
+  }
+
+  _jobRow(j, compact = false) {
+    const busy = this._pending?.has(j.id);
+    const buttons = jobActions(j).map((a) => `<button class="act ${a}" data-act="${a}" data-job="${esc(j.id)}" data-name="${esc(j.name)}"${busy ? " disabled" : ""}>${a === "done" ? "Done" : "Snooze"}</button>`).join("");
+    return `<div class="row jobrow"><div class="what job" data-entity="${esc(j.entity_id)}"><div${j.overdue ? ' class="over"' : ""}>${esc(j.name)}</div>${compact ? "" : `<div class="sub">${esc(jobDetail(j))}</div>`}</div>${buttons}</div>`;
+  }
+}
+
+if (!customElements.get("clayr-card")) {
+  customElements.define("clayr-card", ClayrCard);
+  window.customCards = window.customCards || [];
+  window.customCards.push({ type: "clayr-card", name: "Clayr day planner", description: "Today and the next 6 days: events, jobs, to-dos and weather." });
+  console.info(`%c CLAYR-CARD %c ${VERSION} `, "background:#3b5;color:#fff", "");
+}

@@ -1,0 +1,383 @@
+"""Every rule for building a day, in plain Python with no Home Assistant imports.
+
+The integration's readers (sources.py) turn Home Assistant states and action
+responses into plain dicts; `build_days` turns those into days. Nothing here
+changes anything anywhere: Clayr only reads (BR-READ-01).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta, tzinfo
+from typing import Any
+
+DAYS = 7  # today and the next 6 (BR-DAY-01)
+MAX_PROJECTED = 31  # never project more than this many repeats of one job
+
+# Job states as the jobs integration reports them.
+DUE, SOON, DONE, NEEDED, IDLE, IN_PROGRESS = "due", "soon", "done", "needed", "idle", "in_progress"
+TODAY_STATES = (DUE, IN_PROGRESS, NEEDED)
+
+# Order within a room (BR-JOB-06): overdue, due, in progress, needed, then the rest.
+_RANK = {"overdue": 0, DUE: 1, IN_PROGRESS: 2, NEEDED: 3, SOON: 4, DONE: 5, IDLE: 6, "about": 7}
+
+
+@dataclass
+class Settings:
+    """What setup chose. People are person entity ids, in the order their jobs show."""
+
+    people: list[str] = field(default_factory=list)
+
+
+# ---------------------------------------------------------------- parsing
+
+
+def parse_date(value: Any) -> date | None:
+    """A date from a date, a datetime or an ISO string; None if it isn't one."""
+    if value is None or value == "":
+        return None
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    try:
+        text = str(value)
+        if len(text) == 10:
+            return date.fromisoformat(text)
+        return datetime.fromisoformat(text).date()
+    except ValueError:
+        return None
+
+
+def parse_moment(value: Any, tz: tzinfo) -> tuple[datetime | None, date | None]:
+    """(datetime, None) for a time, (None, date) for a whole day, (None, None) otherwise."""
+    if value is None or value == "":
+        return None, None
+    if isinstance(value, datetime):
+        return (value if value.tzinfo else value.replace(tzinfo=tz)).astimezone(tz), None
+    if isinstance(value, date):
+        return None, value
+    text = str(value)
+    if len(text) == 10:
+        d = parse_date(text)
+        return None, d
+    try:
+        dt = datetime.fromisoformat(text)
+    except ValueError:
+        return None, None
+    return (dt if dt.tzinfo else dt.replace(tzinfo=tz)).astimezone(tz), None
+
+
+def _int(value: Any) -> int | None:
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        return None
+    return n if n > 0 else None
+
+
+def job_from_state(entity_id: str, state: str, attrs: dict[str, Any]) -> dict[str, Any] | None:
+    """A jobs-integration sensor as a plain job, or None if it isn't one (BR-JOB-01)."""
+    if not attrs.get("job_id"):
+        return None
+    return {
+        "entity_id": entity_id,
+        "id": str(attrs["job_id"]),
+        "name": attrs.get("friendly_name") or entity_id,
+        "kind": attrs.get("kind") or "recurring",
+        "status": state,
+        "next_due": parse_date(attrs.get("next_due")),
+        "overdue": bool(attrs.get("overdue")),
+        "every_days": _int(attrs.get("every_days")),
+        "estimate": _int(attrs.get("estimate_minutes")),
+        # BR-JOB-03: next-time person, then owner, then Anyone.
+        "person": attrs.get("assignee") or attrs.get("owner") or None,
+        "room": attrs.get("room") or None,
+        "routine": bool(attrs.get("routine")),
+        "session": attrs.get("session") or None,
+        "raised": attrs.get("raised"),
+        "stage_name": attrs.get("stage_name"),
+        "stage_number": attrs.get("stage_number"),
+        "stage_count": attrs.get("stage_count"),
+        "stage_ready_at": attrs.get("stage_ready_at"),
+        "stage_held": bool(attrs.get("stage_held")),
+        "stage_hold_reason": attrs.get("stage_hold_reason"),
+        "stage_hold_until": attrs.get("stage_hold_until"),
+        "timer_started": attrs.get("timer_started"),
+        "timer_by": attrs.get("timer_by"),
+    }
+
+
+def event_from_response(calendar: str, raw: dict[str, Any], tz: tzinfo) -> dict[str, Any] | None:
+    """A `calendar.get_events` event as a plain event, or None without a start (BR-CAL-01)."""
+    start_dt, start_d = parse_moment(raw.get("start"), tz)
+    end_dt, end_d = parse_moment(raw.get("end"), tz)
+    if start_dt is None and start_d is None:
+        return None
+    all_day = start_dt is None
+    if all_day:
+        # The end of an all-day event is the day after its last day.
+        last = (end_d - timedelta(days=1)) if end_d and end_d > start_d else start_d
+        first = start_d
+    else:
+        end_dt = end_dt or start_dt
+        first = start_dt.date()
+        # An event ending exactly at midnight doesn't touch the next day.
+        last = (end_dt - timedelta(microseconds=1)).date() if end_dt > start_dt else first
+    return {
+        "calendar": calendar,
+        "title": raw.get("summary") or "",
+        "location": raw.get("location") or None,
+        "all_day": all_day,
+        "start": start_dt,
+        "end": end_dt if not all_day else None,
+        "first": first,
+        "last": max(first, last),
+    }
+
+
+def todo_from_response(todo_list: str, raw: dict[str, Any], tz: tzinfo) -> dict[str, Any] | None:
+    """A `todo.get_items` item with a due date as a plain to-do, or None (BR-TODO-01)."""
+    if raw.get("status", "needs_action") != "needs_action":
+        return None
+    due_dt, due_d = parse_moment(raw.get("due"), tz)
+    if due_dt is None and due_d is None:
+        return None
+    return {
+        "list": todo_list,
+        "uid": raw.get("uid"),
+        "title": raw.get("summary") or "",
+        "due_date": due_d or due_dt.date(),
+        "due_time": due_dt,
+    }
+
+
+def weather_from_response(raw: Iterable[dict[str, Any]], tz: tzinfo) -> dict[date, dict[str, Any]]:
+    """Daily forecast entries by local date (BR-WX-01). The first entry for a date wins."""
+    out: dict[date, dict[str, Any]] = {}
+    for entry in raw or []:
+        when, whole = parse_moment(entry.get("datetime"), tz)
+        day = whole or (when.date() if when else None)
+        if day is None or day in out:
+            continue
+        out[day] = {
+            "condition": entry.get("condition"),
+            "high": entry.get("temperature"),
+            "low": entry.get("templow"),
+            "rain_mm": entry.get("precipitation"),
+            "rain_chance": entry.get("precipitation_probability"),
+        }
+    return out
+
+
+# ---------------------------------------------------------------- jobs on days
+
+
+def job_days(job: dict[str, Any], today: date, last: date) -> list[tuple[date, bool]]:
+    """The days in [today, last] a job shows on, each with whether it's worked out ("about").
+
+    BR-JOB-02: a job goes on a day only if it's routine or scheduled (it has a due
+    date, or repeats). Jobs with neither aren't on any day.
+    BR-JOB-04: overdue, due, in-progress and needed jobs show on today (a needed job
+    with a later due date shows on that date); other jobs show on their due date.
+    BR-JOB-05: a recurring job's later repeats come every `every_days` after it,
+    counted from its due date, or from today if that's past, and are "about".
+    """
+    status, due, every = job["status"], job["next_due"], job["every_days"]
+    days: list[tuple[date, bool]] = []
+    scheduled = due is not None or (job["kind"] == "recurring" and bool(every))
+    if not (job["routine"] or scheduled):
+        return days
+    first: date | None
+    if status in TODAY_STATES:
+        first = due if status == NEEDED and due and due > today else today
+    elif status == DONE and job["kind"] != "recurring":
+        first = None  # a done once-off job is finished
+    elif due:
+        first = max(due, today)
+    else:
+        first = None  # an idle ad hoc job with no due date isn't on any day
+    if first is not None and first <= last:
+        days.append((first, False))
+    if job["kind"] == "recurring" and every and first is not None:
+        nxt = first + timedelta(days=every)
+        count = 0
+        while nxt <= last and count < MAX_PROJECTED:
+            days.append((nxt, True))
+            nxt += timedelta(days=every)
+            count += 1
+    return days
+
+
+def _job_rank(job: dict[str, Any]) -> int:
+    if job.get("about"):
+        return _RANK["about"]
+    if job["overdue"]:
+        return _RANK["overdue"]
+    return _RANK.get(job["status"], 9)
+
+
+def group_jobs(
+    jobs: list[dict[str, Any]], settings: Settings, names: dict[str, str]
+) -> list[dict[str, Any]]:
+    """BR-JOB-06: one group per person (setup's order, then others by name, Anyone last),
+    then by room (by name, No room last)."""
+    by_person: dict[str | None, list[dict[str, Any]]] = {}
+    for job in jobs:
+        by_person.setdefault(job["person"], []).append(job)
+
+    def person_key(p: str | None) -> tuple:
+        if p is None:
+            return (2, "")
+        if p in settings.people:
+            return (0, settings.people.index(p))
+        return (1, names.get(p, p).casefold())
+
+    groups = []
+    for person in sorted(by_person, key=person_key):
+        person_jobs = by_person[person]
+        rooms: dict[str | None, list[dict[str, Any]]] = {}
+        for job in person_jobs:
+            rooms.setdefault(job["room"], []).append(job)
+        room_list = [
+            {"room": room, "jobs": sorted(rooms[room], key=lambda j: (_job_rank(j), j["name"].casefold()))}
+            for room in sorted(rooms, key=lambda r: (r is None, (r or "").casefold()))
+        ]
+        groups.append({
+            "person": person,
+            "name": names.get(person, person) if person else "Anyone",
+            "count": len(person_jobs),
+            "rooms": room_list,
+        })
+    return groups
+
+
+# ---------------------------------------------------------------- days
+
+
+def _public_job(job: dict[str, Any], about: bool) -> dict[str, Any]:
+    out = {k: v for k, v in job.items() if k != "next_due"}
+    out["next_due"] = job["next_due"].isoformat() if job["next_due"] else None
+    out["about"] = about
+    if about:
+        out["overdue"] = False
+    return out
+
+
+def _iso(value: datetime | date | None) -> str | None:
+    return value.isoformat() if value else None
+
+
+def _event_out(event: dict[str, Any], day: date) -> dict[str, Any]:
+    return {
+        "calendar": event["calendar"],
+        "title": event["title"],
+        "location": event["location"],
+        "all_day": event["all_day"],
+        "start": _iso(event["start"]),
+        "end": _iso(event["end"]),
+        "first": event["first"].isoformat(),
+        "last": event["last"].isoformat(),
+        # BR-CAL-03: a timed event that started on an earlier day shows as continuing.
+        "continues": event["first"] < day,
+    }
+
+
+def build_days(
+    *,
+    today: date,
+    jobs: list[dict[str, Any]],
+    events: list[dict[str, Any]],
+    todos: list[dict[str, Any]],
+    weather: dict[date, dict[str, Any]],
+    sessions: list[dict[str, Any]],
+    settings: Settings,
+    names: dict[str, str],
+    start: date | None = None,
+    count: int = DAYS,
+) -> list[dict[str, Any]]:
+    """The days from `start` (default today) for `count` days (BR-DAY-01).
+
+    Days before today aren't built: phase 1 looks forward only.
+    """
+    start = max(start or today, today)
+    count = max(1, min(count, DAYS))
+    last = start + timedelta(days=count - 1)
+    window_last = max(last, today)
+
+    placed: dict[date, list[dict[str, Any]]] = {}
+    for job in jobs:
+        for day, about in job_days(job, today, window_last):
+            if start <= day <= last:
+                placed.setdefault(day, []).append(_public_job(job, about))
+
+    open_sessions = {s["id"]: s for s in sessions}
+    days = []
+    for offset in range(count):
+        day = start + timedelta(days=offset)
+        is_today = day == today
+        day_jobs = placed.get(day, [])
+        # BR-SES-01: on today, jobs in an open session show in its block instead.
+        in_session = [j for j in day_jobs if is_today and not j["about"] and j["session"] in open_sessions]
+        loose = [j for j in day_jobs if j not in in_session]
+        session_blocks = []
+        if is_today:
+            for s in sessions:
+                session_jobs = sorted(
+                    (j for j in in_session if j["session"] == s["id"]),
+                    key=lambda j: (_job_rank(j), j["name"].casefold()),
+                )
+                session_blocks.append({**s, "jobs": session_jobs})
+
+        day_events = sorted(
+            (_event_out(e, day) for e in events if e["first"] <= day <= e["last"]),
+            key=lambda e: (not e["all_day"], e["start"] or "", e["title"].casefold()),
+        )
+        day_todos = sorted(
+            (
+                {**t, "due_date": t["due_date"].isoformat(), "due_time": _iso(t["due_time"]),
+                 "overdue": t["due_date"] < today}
+                for t in todos
+                if t["due_date"] == day or (is_today and t["due_date"] < today)
+            ),
+            key=lambda t: (not t["overdue"], t["due_time"] or "", t["title"].casefold()),
+        )
+        groups = group_jobs(loose, settings, names)
+        overdue = sum(1 for j in loose if j["overdue"]) + sum(1 for t in day_todos if t["overdue"])
+        days.append({
+            "date": day.isoformat(),
+            "today": is_today,
+            "weather": weather.get(day),
+            "events": day_events,
+            "todos": day_todos,
+            "jobs": {
+                "groups": groups,
+                "sessions": session_blocks,
+                "count": len(loose),
+                "all_about": bool(loose) and all(j["about"] for j in loose),
+            },
+            # BR-DAY-03: the week strip's marks.
+            "summary": {
+                "events": len(day_events),
+                "jobs": len(loose) + len(in_session),
+                "overdue": overdue,
+                "todos": len(day_todos),
+            },
+        })
+    return days
+
+
+def today_line(day: dict[str, Any]) -> str:
+    """BR-OUT-03: "3 events, 5 jobs, 2 to-dos" or "Nothing planned"."""
+    s = day["summary"]
+    parts = []
+    if s["events"]:
+        parts.append(f"{s['events']} event{'s' if s['events'] != 1 else ''}")
+    if s["jobs"]:
+        parts.append(f"{s['jobs']} job{'s' if s['jobs'] != 1 else ''}")
+    if s["todos"]:
+        parts.append(f"{s['todos']} to-do{'s' if s['todos'] != 1 else ''}")
+    line = ", ".join(parts) or "Nothing planned"
+    return line[:255]
+

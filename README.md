@@ -1,0 +1,51 @@
+# Clayr day planner
+
+A Home Assistant integration and dashboard card that shows a whole day at a glance, for today and the
+next 6 days: events from your calendars, jobs from
+[Household Management](https://github.com/Snawboll/household-management), to-dos with due dates, open job
+sessions and the weather.
+
+Clayr reads your other integrations; it doesn't change them. The only thing the card can change is a job,
+when you tap **Done** or **Snooze** on it, and then through Household Management's own actions.
+
+## What a day shows
+
+- **Week strip:** seven days with the weather and marks for events, jobs and anything overdue. Tap a day to open it.
+- **Heads up (today):** overdue jobs and overdue to-dos.
+- **Events:** all-day items, then timed events in order, with a "now" line on today.
+- **Jobs:** open sessions first, then each person's jobs by room, with routine jobs together at the top.
+  A job is on a day only if it's routine (the Routine label) or scheduled (it has a due date or repeats).
+  Overdue jobs show on today. Later repeats are worked out from the interval and marked "about".
+  Each job has **Done** and, where it has a due date, **Snooze** (to tomorrow).
+- **To-dos due:** items from your chosen lists that are due that day.
+
+## Install
+
+1. In HACS, add this repository as a custom repository (category Integration) and download **Clayr day planner**.
+2. Restart Home Assistant.
+3. Settings › Devices & services › Add integration › **Clayr day planner**. Pick the calendars, to-do
+   lists, weather entity and people. You can change these later with **Configure**.
+4. Add the card to a dashboard:
+
+```yaml
+type: custom:clayr-card
+# optional:
+title: Day planner
+person: person.alex   # start filtered to one person (Everyone is the default)
+```
+
+The card is added to the dashboard resources by itself. If your dashboards are in YAML mode, the card is
+loaded with the frontend instead.
+
+## Also
+
+- **Action `clayr.get_day`** returns a day or several (`date`, `days`) as response data, for scripts,
+  automations and assistants.
+- **`sensor.clayr_today`** says today in one line, such as "3 events, 5 jobs, 2 to-dos".
+
+## Requirements
+
+Home Assistant 2026.11 or later. Jobs need Household Management; without it the planner still shows
+events, to-dos and weather.
+
+See [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md) for exactly how it behaves.
