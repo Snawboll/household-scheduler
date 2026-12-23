@@ -22,8 +22,12 @@ messages. Tests use `person.alex` and `person.sam` and made-up jobs.
   (`calendar.get_events`, `todo.get_items`, `weather.get_forecasts`). Never import another
   integration's code, and never call an action that changes anything from the integration (BR-READ-01).
 - The card's Done and Snooze buttons are the one exception, and they call Household Management's own
-  actions (`complete_job`, `snooze_job`). Anything new that changes something needs its own requirement
-  and the owner's OK.
+  actions (`complete_job`, `complete_stage`, `snooze_job`). Anything new that changes something needs its
+  own requirement and the owner's OK.
+- The Jobs card is used only through its versioned card API (`docs/JOBS_CARD_API.md`): the
+  `household-job-tile` element, `openJob` and the `household-job-action` event, at API version 1. Never
+  reach into its internals (private methods, styles, its websocket data). Without the API, or at another
+  major version, Clayr falls back to its own tiles; keep that fallback working and tested.
 - A source that's missing or fails is left out, never fatal (BR-READ-03).
 
 ## Layout

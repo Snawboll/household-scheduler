@@ -145,6 +145,16 @@ check("BR-UI-11 hourly graph", () => {
   eq(g.xAt(new Date(at(0, 23)).getTime()), null);
 });
 
+check("BR-UI-12 the Jobs card API is used only at version 1 with openJob", () => {
+  const reg = (T) => ({ get: (n) => n === "household-job-tile" ? T : undefined });
+  eq(L.jobsApi(reg(undefined)), null);
+  eq(L.jobsApi(reg({ apiVersion: 2, openJob() {} })), null);
+  eq(L.jobsApi(reg({ apiVersion: 1 })), null);
+  const v1 = { apiVersion: 1, openJob() {} };
+  eq(L.jobsApi(reg(v1)), v1);
+  eq(L.jobsApi(reg({ apiVersion: 1.3, openJob() {} })) !== null, true);
+});
+
 check("NFR-01 text is escaped", () => {
   eq(L.esc('<b>"x"</b>'), "&lt;b&gt;&quot;x&quot;&lt;/b&gt;");
 });
@@ -288,6 +298,53 @@ renderCheck("BR-UI-02 tapping a day shows it", async () => {
   await tick();
   el.shadowRoot.querySelector('[data-day="3"]').click();
   ok(el.shadowRoot.innerHTML.includes("No events") && el.shadowRoot.innerHTML.includes("No jobs"), "empty day shown");
+  el.remove();
+});
+
+renderCheck("BR-UI-13 without the Jobs card API, tapping a job opens its entity", async () => {
+  const el = window.document.createElement("clayr-card");
+  window.document.body.appendChild(el);
+  el.setConfig({});
+  el.hass = fakeHass();
+  await tick();
+  let opened = null;
+  el.addEventListener("hass-more-info", (e) => { opened = e.detail.entityId; });
+  el.shadowRoot.querySelector('[data-job-id="mop"]').click();
+  await tick();
+  eq(opened, "sensor.mop");
+  el.remove();
+});
+
+// Last, because it defines the Jobs card's tile for the rest of the run.
+renderCheck("BR-UI-12/13 with the Jobs card API v1, its tiles and details are used", async () => {
+  const opened = [];
+  class FakeTile extends window.HTMLElement {
+    static get apiVersion() { return 1; }
+    static openJob(hass, id) { opened.push(id); return Promise.resolve(true); }
+  }
+  window.customElements.define("household-job-tile", FakeTile);
+  const el = window.document.createElement("clayr-card");
+  window.document.body.appendChild(el);
+  el.setConfig({});
+  const hass = fakeHass();
+  el.hass = hass;
+  await tick();
+  const tiles = [...el.shadowRoot.querySelectorAll("household-job-tile")];
+  eq(tiles.map((t) => t.getAttribute("job-id")).sort(), ["bins", "mop", "x"]);
+  ok(tiles.every((t) => t.hass === hass), "each tile has hass");
+  eq(el.shadowRoot.querySelector('household-job-tile[job-id="bins"]').getAttribute("variant"), "routine");
+  eq(el.shadowRoot.querySelector('household-job-tile[job-id="mop"]').getAttribute("snooze-days"), "1");
+  // The tile's action event hides the job at once, and an error brings it back.
+  el.shadowRoot.querySelector('household-job-tile[job-id="mop"]').dispatchEvent(
+    new window.CustomEvent("household-job-action", { detail: { job_id: "mop", action: "done", phase: "start" }, bubbles: true, composed: true }));
+  ok(!el.shadowRoot.querySelector('household-job-tile[job-id="mop"]'), "hidden on start");
+  el.shadowRoot.querySelector('household-job-tile[job-id="bins"]').dispatchEvent(
+    new window.CustomEvent("household-job-action", { detail: { job_id: "mop", action: "done", phase: "error" }, bubbles: true, composed: true }));
+  ok(el.shadowRoot.querySelector('household-job-tile[job-id="mop"]'), "back after an error");
+  // The heads-up line opens the Jobs card's details.
+  el.shadowRoot.querySelector('.heads [data-job-id="x"]').click();
+  await tick();
+  eq(opened, ["x"]);
   el.remove();
 });
 

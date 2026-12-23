@@ -7,7 +7,11 @@
  * Clayr reads only (BR-READ-01): the card subscribes to `clayr/subscribe`.
  * The one thing it changes is a job, when someone taps Done or Snooze on it,
  * and then only through the jobs integration's own actions (BR-UI-09).
- * Tapping a job's name opens its own entity's details.
+ *
+ * Jobs (BR-UI-12/13): where the Household Management card offers its card API v1
+ * (<household-job-tile>, openJob, the household-job-action event), Clayr shows that
+ * card's own tile and details sheet and uses nothing else of it. Without it, or at
+ * another API version, Clayr draws its own tiles and opens the job's entity details.
  *
  * Options: `person: person.x` starts filtered to that person; `title`.
  * Plain web component, no build step and no external imports. The rules for
@@ -15,11 +19,20 @@
  * `customElements.get("clayr-card").logic` for tests/e2e/logic.js.
  */
 
-const VERSION = "0.2.0";
+const VERSION = "0.3.0";
 const DOMAIN = "clayr";
 const FILTER_KEY = "clayr-card:filter"; // BR-UI-05: per browser
 const HEADS_UP_MAX = 5; // BR-UI-04
 const JOBS_DOMAIN = "household_management";
+// BR-UI-12: Household Management's card API. Clayr uses only this public piece of the Jobs
+// card: the <household-job-tile> element, its static openJob(hass, jobId) and its
+// "household-job-action" event, at API version 1. Anything else falls back to Clayr's own.
+const JOBS_TILE = "household-job-tile";
+const JOBS_API = 1;
+const jobsApi = (registry = globalThis.customElements) => {
+  const T = registry?.get(JOBS_TILE);
+  return T && Math.floor(Number(T.apiVersion)) === JOBS_API && typeof T.openJob === "function" ? T : null;
+};
 const SNOOZE_DAYS = 1; // BR-UI-09: Snooze moves a job to tomorrow
 
 // ------------------------------------------------------------ pure rules
@@ -233,7 +246,7 @@ const hourlyGraph = (hours, w = 320, h = 110) => {
 
 const LOGIC = {
   duration, localDate, weatherEmoji, dayLabel, stripMarks, eventTime, personLine, foldRoutines, filterGroups, headsUp,
-  tileEdge, tileStatus, jobActions, actionCall, jobKey, pruneGone, timeline, hourlyGraph, esc,
+  tileEdge, tileStatus, jobActions, actionCall, jobKey, pruneGone, timeline, hourlyGraph, jobsApi, esc,
 };
 
 // ------------------------------------------------------------ the card
@@ -293,6 +306,8 @@ const STYLE = `
   .tick:hover { border-color: var(--success-color, #43a047); color: var(--success-color, #43a047); }
   .tick.snooze { width: 30px; height: 30px; font-size: .9em; --mdc-icon-size: 18px; color: var(--secondary-text-color); }
   .tick.snooze:hover { border-color: var(--primary-color); color: var(--primary-color); }
+  household-job-tile { display: block; min-width: 0; }
+  household-job-tile[missing] { display: none; }
   .strip.routines .rt { background: transparent; border-top: 1px solid var(--divider-color); border-right: 1px solid var(--divider-color); border-bottom: 1px solid var(--divider-color); padding-top: 6px; padding-bottom: 6px; }
   .sublane { display: flex; align-items: center; gap: 4px; margin: 8px 0 4px; font-size: .8em; font-weight: 700; letter-spacing: .04em; color: var(--secondary-text-color); --mdc-icon-size: 16px; }
   #toast { position: sticky; bottom: 0; margin-top: 8px; padding: 8px 12px; border-radius: 8px; background: var(--primary-text-color); color: var(--card-background-color); font-size: .9em; }
@@ -311,12 +326,15 @@ class ClayrCard extends HTMLElement {
       this.shadowRoot.innerHTML = `<style>${STYLE}</style><ha-card><div id="body"><div class="empty">Loading the day planner…</div></div><div id="toast" hidden></div></ha-card>`;
       this.shadowRoot.addEventListener("click", (e) => this._click(e));
       this.shadowRoot.addEventListener("change", (e) => this._change(e));
+      // BR-UI-12: the Jobs card's tile says when it starts and ends an action on a job.
+      this.shadowRoot.addEventListener("household-job-action", (e) => this._jobAction(e.detail || {}));
     }
   }
 
   set hass(hass) {
     const first = !this._hass;
     this._hass = hass;
+    this.shadowRoot?.querySelectorAll(JOBS_TILE).forEach((t) => { t.hass = hass; });
     if (first || (!this._unsub && !this._subscribing)) this._subscribe();
   }
 
@@ -356,9 +374,29 @@ class ClayrCard extends HTMLElement {
     const dayBtn = e.target.closest("[data-day]");
     if (dayBtn) { this._sel = Number(dayBtn.dataset.day); this._render(); return; }
     const job = e.target.closest("[data-entity]");
-    if (job) {
-      this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId: job.dataset.entity }, bubbles: true, composed: true }));
+    if (job) this._openJob(job.dataset.jobId, job.dataset.entity);
+  }
+
+  // BR-UI-13: a job's details are the Jobs card's own sheet where its API offers it,
+  // otherwise the job's entity details.
+  async _openJob(jobId, entityId) {
+    const api = jobsApi();
+    if (api && jobId) {
+      try { if (await api.openJob(this._hass, jobId)) return; } catch (err) { /* fall back below */ }
     }
+    this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId }, bubbles: true, composed: true }));
+  }
+
+  // BR-UI-12/10: hide a job as its tile starts an action; bring it back if the action fails.
+  _jobAction({ job_id: id, phase }) {
+    if (!id) return;
+    this._gone = this._gone || new Map();
+    if (phase === "start") {
+      const job = findJob(this._data?.days, id) || { id };
+      this._gone.set(id, { key: jobKey(job), at: Date.now() });
+    } else if (phase === "error") this._gone.delete(id);
+    else return;
+    this._render();
   }
 
   async _act(act, id, name) {
@@ -444,7 +482,7 @@ class ClayrCard extends HTMLElement {
     // Heads up (BR-UI-04).
     const hu = headsUp(day);
     if (hu.items.length) {
-      parts.push(`<h3>Heads up</h3><div class="heads">${hu.items.map((x) => `<div class="row${x.job ? " job" : ""}"${x.job ? ` data-entity="${esc(x.job.entity_id)}"` : ""}>${esc(x.text)}</div>`).join("")}${hu.more ? `<div class="row sub">and ${hu.more} more</div>` : ""}</div>`);
+      parts.push(`<h3>Heads up</h3><div class="heads">${hu.items.map((x) => `<div class="row${x.job ? " job" : ""}"${x.job ? ` data-entity="${esc(x.job.entity_id)}" data-job-id="${esc(x.job.id)}"` : ""}>${esc(x.text)}</div>`).join("")}${hu.more ? `<div class="row sub">and ${hu.more} more</div>` : ""}</div>`);
     }
 
     // Timeline (BR-UI-03).
@@ -473,7 +511,7 @@ class ClayrCard extends HTMLElement {
       parts.push(`<div class="person">${esc(personLine(g))}</div>`);
       const routine = this._visible(folded.routine);
       if (routine.length) {
-        parts.push(`<div class="sublane"><ha-icon icon="mdi:sync"></ha-icon>Routines</div>${this._tiles(routine, "routines")}`);
+        parts.push(`<div class="sublane"><ha-icon icon="mdi:sync"></ha-icon>Routines</div>${this._tiles(routine, true)}`);
       }
       for (const r of folded.rooms) {
         const shown = this._visible(r.jobs);
@@ -487,6 +525,7 @@ class ClayrCard extends HTMLElement {
     }
 
     body.innerHTML = parts.join("");
+    body.querySelectorAll(JOBS_TILE).forEach((t) => { t.hass = this._hass; });
   }
 
   // BR-UI-10: a tile tapped a moment ago stays hidden until the new days show it changed.
@@ -494,9 +533,16 @@ class ClayrCard extends HTMLElement {
     return jobs.filter((j) => j.about || !this._gone?.has(j.id));
   }
 
-  _tiles(jobs, cls = "") {
+  _tiles(jobs, routine = false) {
     const shown = this._visible(jobs);
-    return shown.length ? `<div class="strip ${cls}">${shown.map((j) => this._tile(j)).join("")}</div>` : "";
+    const api = jobsApi();
+    return shown.length ? `<div class="strip${routine ? " routines" : ""}">${shown.map((j) => api && !j.about ? this._jobsTile(j, routine) : this._tile(j)).join("")}</div>` : "";
+  }
+
+  // BR-UI-12: the Jobs card's own tile, by its API: the job's id, the routine look, and
+  // Snooze (1 day) beside the tick. A worked-out repeat keeps Clayr's tile (BR-UI-06).
+  _jobsTile(j, routine) {
+    return `<household-job-tile job-id="${esc(j.id)}" data-job="${esc(j.id)}"${routine ? ' variant="routine"' : ""} actions="snooze" snooze-days="${SNOOZE_DAYS}"></household-job-tile>`;
   }
 
   // BR-UI-06: a job as the Jobs card draws it: coloured left edge, name (the action small
@@ -509,7 +555,7 @@ class ClayrCard extends HTMLElement {
       acts.includes("snooze") ? `<button class="tick snooze" data-act="snooze" data-job="${esc(j.id)}" data-name="${esc(j.name)}" title="Snooze to tomorrow" aria-label="Snooze ${esc(j.name)} to tomorrow"><ha-icon icon="mdi:alarm-snooze"></ha-icon></button>` : "",
       acts.includes("done") ? `<button class="tick" data-act="done" data-job="${esc(j.id)}" data-name="${esc(j.name)}" title="${j.stage_count ? esc(j.stage_name) : "Done"}" aria-label="${esc(tickLabel)}">✓</button>` : "",
     ].join("");
-    return `<div class="rt ${esc(tileEdge(j))}"><div class="main" data-entity="${esc(j.entity_id)}" role="button" tabindex="0">
+    return `<div class="rt ${esc(tileEdge(j))}"><div class="main" data-entity="${esc(j.entity_id)}" data-job-id="${esc(j.id)}" role="button" tabindex="0">
       <div class="name">${name}</div><div class="sub${j.overdue ? " late" : ""}">${esc(tileStatus(j))}</div></div>${buttons}</div>`;
   }
 
