@@ -57,6 +57,7 @@ Each ID is either referenced by a test (in `tests/`) or listed in `tests/test_tr
 | ID | Requirement |
 |---|---|
 | BR-WX-01 | The chosen weather entity's daily forecast gives each day its condition, high, low, rain amount and rain chance, matched to the local date. A day past the forecast has none. |
+| BR-WX-03 | For today, the hours before the hourly forecast starts come from the recorder's history of the weather entity's temperature: each hour gets the last temperature recorded by its end, marked as past. Where the forecast also has an hour, the forecast's is used. Without the recorder, or on a failure, there are no past hours (BR-READ-03). |
 | BR-WX-02 | Where the weather entity has an hourly forecast, each day also gets its hours (time, temperature, rain amount, rain chance, condition), in time order, matched to the local date. A day past the hourly forecast has none. |
 
 ## Outputs (BR-OUT)
@@ -81,7 +82,7 @@ Each ID is either referenced by a test (in `tests/`) or listed in `tests/test_tr
 | BR-UI-12 | Where the Household Management card offers its card API at version 1 (`docs/JOBS_CARD_API.md`: the `household-job-tile` element with `apiVersion` 1 and a static `openJob`), each job on its day (not a worked-out repeat) is that element, given the job's id, `variant="routine"` under Routines, `actions="snooze"` and `snooze-days="1"`. If the Jobs card's script loads after Clayr's, the card switches to its tiles as soon as it's there. Clayr uses nothing else of the Jobs card. Its `household-job-action` event hides the job at once on `start` and brings it back on `error` (BR-UI-10). With no API, or another major version, Clayr draws its own tiles (BR-UI-06) with its own Done and Snooze (BR-UI-09). |
 | BR-UI-13 | Tapping a job (its tile's name, or its heads-up line) opens the Jobs card's own details sheet through the API's `openJob`, where it's offered and finds the job; otherwise the job's entity details. |
 | BR-UI-10 | A tapped job's tile goes at once, without waiting for Home Assistant. It stays hidden until new days show the job changed, or 30 seconds pass; if the call fails it comes straight back. |
-| BR-UI-11 | Under the day's weather, a small graph shows its hourly forecast (BR-WX-02): the temperature as a line with the day's high and low marked, rain as bars, an hour label every 3 hours and, on today, a line at the current time. A day with no hourly forecast has no graph. |
+| BR-UI-11 | Under the day's weather, a small graph shows the day's hours across the whole day, midnight to midnight, wherever the forecast or the record starts: the temperature as a line with the day's high and low marked (on today, the hours already past from the record, BR-WX-03, in grey, with the past shaded and a line at the current time), rain from the forecast as bars, and an hour label every 3 hours. A day with fewer than two hours known has no graph. |
 
 ## Non-functional (NFR)
 | ID | Requirement |

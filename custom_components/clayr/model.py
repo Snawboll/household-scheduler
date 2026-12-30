@@ -191,6 +191,31 @@ def hourly_from_response(raw: Iterable[dict[str, Any]], tz: tzinfo) -> dict[date
     return out
 
 
+def past_hours(
+    readings: Iterable[tuple[datetime, Any]], day_start: datetime, until: datetime
+) -> list[dict[str, Any]]:
+    """BR-WX-03: today's hours before the forecast starts, from recorded temperatures.
+
+    `readings` are (when, temperature) in time order, the first at or before `day_start`
+    when there is one. Each hour from `day_start` up to `until` gets the last reading at or
+    before the end of that hour; an hour with no reading yet is left out.
+    """
+    points = [(when, float(t)) for when, t in readings if isinstance(t, (int, float))]
+    out = []
+    hour = day_start
+    i, last = 0, None
+    while hour < until:
+        end = hour + timedelta(hours=1)
+        while i < len(points) and points[i][0] < end:
+            last = points[i][1]
+            i += 1
+        if last is not None:
+            out.append({"time": hour.isoformat(), "temp": last, "rain_mm": None, "rain_chance": None,
+                        "condition": None, "past": True})
+        hour = end
+    return out
+
+
 # ---------------------------------------------------------------- jobs on days
 
 
@@ -313,6 +338,7 @@ def build_days(
     weather: dict[date, dict[str, Any]],
     sessions: list[dict[str, Any]],
     hourly: dict[date, list[dict[str, Any]]] | None = None,
+    past: list[dict[str, Any]] | None = None,
     settings: Settings,
     names: dict[str, str],
     start: date | None = None,
@@ -377,7 +403,9 @@ def build_days(
             "date": day.isoformat(),
             "today": is_today,
             "weather": weather.get(day),
-            "hourly": (hourly or {}).get(day, []),
+            # BR-WX-03: today's graph covers the whole day: recorded hours, then the forecast.
+            "hourly": ([h for h in (past or []) if not _covered(h, (hourly or {}).get(day, []))] if is_today else [])
+            + (hourly or {}).get(day, []),
             "events": day_events,
             "todos": day_todos,
             "jobs": {
@@ -395,6 +423,11 @@ def build_days(
             },
         })
     return days
+
+
+def _covered(hour: dict[str, Any], forecast: list[dict[str, Any]]) -> bool:
+    """A recorded hour the forecast also has (the forecast wins)."""
+    return bool(forecast) and hour["time"] >= forecast[0]["time"]
 
 
 def today_line(day: dict[str, Any]) -> str:

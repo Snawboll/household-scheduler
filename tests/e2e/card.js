@@ -133,16 +133,22 @@ check("BR-UI-10 a tapped job stays hidden until it changes", () => {
   eq([...L.pruneGone(gone, changed, 2000).keys()], []);
 });
 
-check("BR-UI-11 hourly graph", () => {
-  eq(L.hourlyGraph([]), null);
-  const hours = [0, 1, 2, 3, 4, 5, 6].map((i) => ({ time: at(0, 6 + i), temp: 14 + i, rain_mm: i === 2 ? 1.5 : 0 }));
-  const g = L.hourlyGraph(hours);
-  eq([g.hi.text, g.lo.text], ["20°", "14°"]);
+check("BR-UI-11 hourly graph across the whole day", () => {
+  eq(L.hourlyGraph([], iso(0)), null);
+  const past = [0, 1, 2].map((i) => ({ time: at(0, i), temp: 12 + i, past: true }));
+  const ahead = [3, 4, 5, 6].map((i) => ({ time: at(0, i), temp: 14 + i, rain_mm: i === 4 ? 1.5 : 0 }));
+  const g = L.hourlyGraph([...past, ...ahead], iso(0));
+  eq([g.hi.text, g.lo.text], ["20°", "12°"]);
+  eq(g.labels.map((l) => l.text), ["12am", "3am", "6am", "9am", "12pm", "3pm", "6pm", "9pm"]);
+  ok(g.labels[0].x === g.left, "the day starts at the left edge");
   eq(g.bars.filter((b) => b.h).length, 1);
-  eq(g.labels.map((l) => l.text), ["6am", "9am", "12pm"]);
-  ok(g.rain === 1.5, "rain total");
-  ok(g.xAt(new Date(at(0, 9)).getTime()) > 0, "now line inside");
-  eq(g.xAt(new Date(at(0, 23)).getTime()), null);
+  ok(g.pastLine.split(" ").length === 4, "recorded line joins the forecast");
+  ok(g.line.split(" ").length === 4, "forecast line");
+  ok(g.rain === 1.5, "rain total from the forecast only");
+  // Hours late in the day sit on the right even when the forecast starts there.
+  const late = L.hourlyGraph([{ time: at(0, 20), temp: 18 }, { time: at(0, 22), temp: 16 }], iso(0));
+  ok(late.hi.x > 320 * 0.8, "8pm is near the right");
+  eq(late.xAt(new Date(at(1, 1)).getTime()), null);
 });
 
 check("BR-UI-12 the Jobs card API is used only at version 1 with openJob", () => {

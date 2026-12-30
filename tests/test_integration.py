@@ -318,3 +318,4 @@ async def test_jobs_are_found_by_their_integration(hass, fakes):  # BR-JOB-01
     day = (await _get_day(hass))["days"][0]
     names = sorted(j["name"] for g in day["jobs"]["groups"] for r in g["rooms"] for j in r["jobs"])
     assert names == ["Bins", "Mop"]
+

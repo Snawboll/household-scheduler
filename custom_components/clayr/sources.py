@@ -166,3 +166,23 @@ async def read_hourly(hass: HomeAssistant, weather: str | None, tz: tzinfo) -> d
         return {}
     resp = await _call(hass, "weather", "get_forecasts", {"entity_id": weather, "type": "hourly"})
     return model.hourly_from_response((resp.get(weather) or {}).get("forecast", []), tz)
+
+
+async def read_past_hours(hass: HomeAssistant, weather: str | None, tz: tzinfo) -> list[dict[str, Any]]:
+    """BR-WX-03: today's temperatures so far, hour by hour, from the recorder's history of the
+    weather entity's `temperature` attribute. Empty without the recorder or a weather entity."""
+    if not weather or "recorder" not in hass.config.components:
+        return []
+    from homeassistant.components.recorder import get_instance, history
+
+    now = datetime.now(tz)
+    start = datetime.combine(now.date(), time.min, tz)
+    try:
+        found = await get_instance(hass).async_add_executor_job(
+            history.state_changes_during_period, hass, start, now, weather
+        )
+    except Exception as err:  # history is a nice-to-have; never fatal (BR-READ-03)
+        _LOGGER.warning("Clayr couldn't read today's weather history for %s: %s", weather, err)
+        return []
+    readings = [(st.last_updated.astimezone(tz), st.attributes.get("temperature")) for st in found.get(weather, [])]
+    return model.past_hours(readings, start, now)

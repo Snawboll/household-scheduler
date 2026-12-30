@@ -34,9 +34,9 @@ def job(name="Job", **over):
 
 
 def build(jobs=(), events=(), todos=(), weather=None, sessions=(), people=(), start=None, count=7, names=None,
-          hourly=None):
+          hourly=None, past=None):
     return model.build_days(
-        today=TODAY, jobs=list(jobs), events=list(events), todos=list(todos), weather=weather or {}, hourly=hourly,
+        today=TODAY, jobs=list(jobs), events=list(events), todos=list(todos), weather=weather or {}, hourly=hourly, past=past,
         sessions=list(sessions), settings=model.Settings(people=list(people)),
         names=names or {"person.alex": "Alex", "person.sam": "Sam"}, start=start, count=count,
     )
@@ -232,6 +232,21 @@ def test_hourly_forecast_by_local_date():  # BR-WX-02
     assert h[date(2026, 1, 11)][0]["temp"] == 18
     days = build(hourly=h)
     assert len(days[0]["hourly"]) == 2 and days[1]["hourly"][0]["temp"] == 18 and days[2]["hourly"] == []
+
+
+def test_past_hours_from_the_record():  # BR-WX-03
+    start = datetime(2026, 1, 10, 0, 0, tzinfo=TZ)
+    readings = [(start - timedelta(hours=2), 15), (start + timedelta(hours=1, minutes=20), 17),
+                (start + timedelta(hours=1, minutes=50), 18), (start + timedelta(hours=3, minutes=5), "unknown")]
+    hours = model.past_hours(readings, start, start + timedelta(hours=4))
+    assert [(h["time"][11:16], h["temp"]) for h in hours] == [("00:00", 15), ("01:00", 18), ("02:00", 18), ("03:00", 18)]
+    assert all(h["past"] for h in hours)
+    assert model.past_hours([], start, start + timedelta(hours=3)) == []
+    # The forecast wins where it has the hour; past hours only go on today.
+    forecast = {TODAY: [{"time": (start + timedelta(hours=3)).isoformat(), "temp": 20, "rain_mm": 0}]}
+    days = build(hourly=forecast, past=hours)
+    assert [h["temp"] for h in days[0]["hourly"]] == [15, 18, 18, 20]
+    assert days[1]["hourly"] == []
 
 
 def test_forecast_by_local_date():  # BR-WX-01

@@ -19,7 +19,7 @@
  * `customElements.get("clayr-card").logic` for tests/e2e/logic.js.
  */
 
-const VERSION = "0.3.2";
+const VERSION = "0.3.3";
 const DOMAIN = "clayr";
 const FILTER_KEY = "clayr-card:filter"; // BR-UI-05: per browser
 const HEADS_UP_MAX = 5; // BR-UI-04
@@ -206,37 +206,44 @@ const timeline = (day, now = Date.now()) => {
   return out;
 };
 
-// BR-UI-11: the hourly forecast as a graph: the temperature line and rain bars, in an SVG
-// viewBox of w by h, with an hour label every 3 hours.
-const hourlyGraph = (hours, w = 320, h = 110) => {
-  const pts = (hours || []).filter((x) => x.temp != null);
+// BR-UI-11: the day's hours as a graph across the whole day, midnight to midnight: the
+// temperature as a line (hours already past, from the record, in grey), rain as bars, an hour
+// label every 3 hours, in an SVG viewBox of w by h.
+const HOUR = 3600000;
+const hourlyGraph = (hours, dayIso, w = 320, h = 110) => {
+  const pts = (hours || []).filter((x) => x.temp != null).map((x) => ({ ...x, ms: new Date(x.time).getTime() }));
   if (pts.length < 2) return null;
   const top = 16, base = h - 18, left = 4, right = w - 4;
-  const temps = pts.map((x) => x.temp);
+  const day0 = localDate(dayIso).getTime();
+  const span = 24 * HOUR;
+  const x = (ms) => left + Math.min(1, Math.max(0, (ms - day0) / span)) * (right - left);
+  const temps = pts.map((p) => p.temp);
   const lo = Math.floor(Math.min(...temps)), hi = Math.ceil(Math.max(...temps));
-  const span = Math.max(1, hi - lo);
-  const step = (right - left) / (pts.length - 1);
-  const x = (i) => left + i * step;
-  const yT = (t) => top + (base - top - 22) * (1 - (t - lo) / span);
+  const yT = (t) => top + (base - top - 22) * (1 - (t - lo) / Math.max(1, hi - lo));
+  const slot = (right - left) / 24;
   const maxRain = Math.max(2, ...pts.map((p) => p.rain_mm || 0));
-  const bars = pts.map((p, i) => {
+  const bars = pts.filter((p) => !p.past).map((p) => {
     const mm = p.rain_mm || 0;
     const bh = mm ? Math.max(2, (mm / maxRain) * 22) : 0;
-    return { x: x(i) - step * 0.35, y: base - bh, w: step * 0.7, h: bh, mm };
+    return { x: x(p.ms) - slot * 0.35, y: base - bh, w: slot * 0.7, h: bh, mm };
   });
-  const line = pts.map((p, i) => `${x(i).toFixed(1)},${yT(p.temp).toFixed(1)}`).join(" ");
-  const labels = pts.map((p, i) => ({ i, d: new Date(p.time) })).filter(({ d }) => d.getHours() % 3 === 0)
-    .map(({ i, d }) => ({ x: x(i), text: clock(d.toISOString()) }));
-  const hiI = temps.indexOf(Math.max(...temps)), loI = temps.indexOf(Math.min(...temps));
+  const line = (list) => list.map((p) => `${x(p.ms).toFixed(1)},${yT(p.temp).toFixed(1)}`).join(" ");
+  const past = pts.filter((p) => p.past), ahead = pts.filter((p) => !p.past);
+  const labels = [0, 3, 6, 9, 12, 15, 18, 21].map((hr) => {
+    const d = new Date(day0 + hr * HOUR);
+    return { x: x(d.getTime()), text: clock(d.toISOString()) };
+  });
+  const hiP = pts[temps.indexOf(Math.max(...temps))], loP = pts[temps.indexOf(Math.min(...temps))];
   return {
-    w, h, base, line, bars, labels,
-    hi: { x: x(hiI), y: yT(temps[hiI]) - 4, text: `${Math.round(temps[hiI])}°` },
-    lo: { x: x(loI), y: yT(temps[loI]) + 12, text: `${Math.round(temps[loI])}°` },
-    rain: pts.reduce((a, p) => a + (p.rain_mm || 0), 0),
-    xAt: (ms) => {
-      const first = new Date(pts[0].time).getTime(), last = new Date(pts[pts.length - 1].time).getTime();
-      return ms < first || ms > last ? null : left + (ms - first) / (last - first) * (right - left);
-    },
+    w, h, base, bars, labels,
+    line: line(ahead),
+    // The recorded line runs on into the forecast's first hour, so the two join up.
+    pastLine: past.length ? line(ahead.length ? [...past, ahead[0]] : past) : "",
+    hi: { x: x(hiP.ms), y: yT(hiP.temp) - 4, text: `${Math.round(hiP.temp)}°` },
+    lo: { x: x(loP.ms), y: yT(loP.temp) + 12, text: `${Math.round(loP.temp)}°` },
+    rain: ahead.reduce((a, p) => a + (p.rain_mm || 0), 0),
+    xAt: (ms) => (ms < day0 || ms > day0 + span ? null : x(ms)),
+    left,
   };
 };
 
@@ -279,6 +286,8 @@ const STYLE = `
   .live { color: var(--primary-color); font-weight: 500; }
   .wxgraph { width: 100%; height: auto; display: block; margin: 0 0 6px; }
   .wxgraph .tline { fill: none; stroke: var(--warning-color, #f59e0b); stroke-width: 2; stroke-linejoin: round; }
+  .wxgraph .tpast { fill: none; stroke: var(--secondary-text-color); stroke-width: 2; stroke-linejoin: round; opacity: .6; }
+  .wxgraph .pastbg { fill: var(--secondary-text-color); opacity: .08; }
   .wxgraph .rain { fill: var(--info-color, #039be5); opacity: .7; }
   .wxgraph text { font-size: 10px; fill: var(--secondary-text-color); }
   .wxgraph .tlab { fill: var(--primary-text-color); font-weight: 500; }
@@ -562,16 +571,16 @@ class ClayrCard extends HTMLElement {
 
   // BR-UI-11: the day's hourly forecast as a small graph, when the weather entity has one.
   _graph(day) {
-    const g = hourlyGraph(day.hourly);
+    const g = hourlyGraph(day.hourly, day.date);
     if (!g) return "";
     const bars = g.bars.filter((b) => b.h).map((b) => `<rect class="rain" x="${b.x.toFixed(1)}" y="${b.y.toFixed(1)}" width="${b.w.toFixed(1)}" height="${b.h.toFixed(1)}" rx="1"><title>${esc(`${b.mm} mm`)}</title></rect>`).join("");
     const labels = g.labels.map((l) => `<text x="${l.x.toFixed(1)}" y="${g.h - 4}" text-anchor="middle">${esc(l.text)}</text>`).join("");
     const nx = day.today ? g.xAt(Date.now()) : null;
-    const nowLine = nx === null ? "" : `<line class="nowx" x1="${nx.toFixed(1)}" x2="${nx.toFixed(1)}" y1="8" y2="${g.base}"></line>`;
+    const nowLine = nx === null ? "" : `<rect class="pastbg" x="${g.left}" y="0" width="${(nx - g.left).toFixed(1)}" height="${g.base}"></rect><line class="nowx" x1="${nx.toFixed(1)}" x2="${nx.toFixed(1)}" y1="8" y2="${g.base}"></line>`;
     const rain = g.rain ? `, ${Math.round(g.rain * 10) / 10} mm rain` : "";
     return `<svg class="wxgraph" viewBox="0 0 ${g.w} ${g.h}" role="img" aria-label="${esc(`Hourly forecast: ${g.lo.text} to ${g.hi.text}${rain}`)}">
       <line class="base" x1="0" x2="${g.w}" y1="${g.base}" y2="${g.base}"></line>${bars}
-      <polyline class="tline" points="${g.line}"></polyline>${nowLine}
+      ${nowLine}${g.pastLine ? `<polyline class="tpast" points="${g.pastLine}"></polyline>` : ""}${g.line ? `<polyline class="tline" points="${g.line}"></polyline>` : ""}
       <text class="tlab" x="${g.hi.x.toFixed(1)}" y="${g.hi.y.toFixed(1)}" text-anchor="middle">${esc(g.hi.text)}</text>
       <text class="tlab" x="${g.lo.x.toFixed(1)}" y="${g.lo.y.toFixed(1)}" text-anchor="middle">${esc(g.lo.text)}</text>${labels}</svg>`;
   }
