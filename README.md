@@ -37,6 +37,16 @@ person: person.alex   # start filtered to one person (Everyone is the default)
 The card is added to the dashboard resources by itself. If your dashboards are in YAML mode, the card is
 loaded with the frontend instead.
 
+## E-paper screen
+
+Clayr also draws today (or a day ahead) as an 800x480 black-and-white picture for a 7.5"
+e-paper screen such as the Seeed reTerminal E1001. Configure shows the picture's address,
+which has its own random key and works only on your local network; add `?day=1` to
+`?day=6` for days ahead. `esphome/clayr-screen.yaml` is a ready ESPHome config for the
+reTerminal on USB power: put the address in your ESPHome secrets as `clayr_screen_url`,
+flash it, and add the device to Home Assistant. Its buttons page through the days, and it
+fetches a new picture when `sensor.clayr_screen` changes.
+
 ## Also
 
 - **Action `clayr.get_day`** returns a day or several (`date`, `days`) as response data, for scripts,

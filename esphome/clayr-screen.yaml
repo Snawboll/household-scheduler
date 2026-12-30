@@ -1,0 +1,176 @@
+# Clayr on a Seeed reTerminal E1001 (7.5" black-and-white e-paper, ESP32-S3), powered by USB.
+#
+# The screen shows Clayr's picture of the day (BR-SCR) and nothing else. Clayr draws the
+# picture, so changing the layout needs no reflash. Pins are from Seeed's ESPHome guide
+# for the E1001.
+#
+# Buttons: left white = previous day, right white = next day, green = refresh.
+# It goes back to today 2 minutes after the last press. It fetches a new picture when
+# sensor.clayr_screen changes (at most once every 30 seconds) and every 30 minutes anyway.
+#
+# secrets.yaml needs: wifi_ssid, wifi_password, clayr_screen_api_key, clayr_screen_ota,
+# and clayr_screen_url: the address Clayr's Configure page shows, such as
+#   http://192.168.1.10:8123/api/clayr/screen/<key>.png
+# Rename the device with the two substitutions below.
+
+substitutions:
+  name: clayr-screen
+  friendly_name: Clayr screen
+  clayr_url: !secret clayr_screen_url
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly_name}
+  on_boot:
+    - priority: 600
+      then:
+        - output.turn_on: battery_enable
+    - priority: -100
+      then:
+        - wait_until:
+            condition: wifi.connected
+            timeout: 60s
+        - script.execute: show_day
+
+esp32:
+  board: esp32-s3-devkitc-1
+  framework:
+    type: esp-idf
+
+logger:
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+
+api:
+  encryption:
+    key: !secret clayr_screen_api_key
+
+ota:
+  - platform: esphome
+    password: !secret clayr_screen_ota
+
+http_request:
+  timeout: 20s
+
+globals:
+  - id: day_offset
+    type: int
+    initial_value: "0"
+
+script:
+  # Fetch the picture for the day shown; the screen redraws when it arrives.
+  - id: show_day
+    mode: restart
+    then:
+      - online_image.set_url:
+          id: clayr_day
+          url: !lambda 'return std::string("${clayr_url}") + "?day=" + to_string(id(day_offset));'
+      - component.update: clayr_day
+  # Clayr's days changed: fetch again, but no more than once every 30 seconds.
+  - id: show_day_soon
+    mode: single
+    then:
+      - script.execute: show_day
+      - delay: 30s
+  - id: back_to_today
+    mode: restart
+    then:
+      - delay: 2min
+      - if:
+          condition:
+            lambda: "return id(day_offset) != 0;"
+          then:
+            - globals.set:
+                id: day_offset
+                value: "0"
+            - script.execute: show_day
+
+interval:
+  - interval: 30min
+    then:
+      - script.execute: show_day
+
+text_sensor:
+  - platform: homeassistant
+    id: clayr_screen
+    entity_id: sensor.clayr_screen
+    on_value:
+      - script.execute: show_day_soon
+
+binary_sensor:
+  - platform: gpio
+    name: Left button
+    pin:
+      number: GPIO5
+      mode: INPUT_PULLUP
+      inverted: true
+    on_press:
+      - lambda: "if (id(day_offset) > 0) id(day_offset) -= 1;"
+      - script.execute: show_day
+      - script.execute: back_to_today
+  - platform: gpio
+    name: Right button
+    pin:
+      number: GPIO4
+      mode: INPUT_PULLUP
+      inverted: true
+    on_press:
+      - lambda: "if (id(day_offset) < 6) id(day_offset) += 1;"
+      - script.execute: show_day
+      - script.execute: back_to_today
+  - platform: gpio
+    name: Green button
+    pin:
+      number: GPIO3
+      mode: INPUT_PULLUP
+      inverted: true
+    on_press:
+      - script.execute: show_day
+
+output:
+  - platform: gpio
+    pin: GPIO21
+    id: battery_enable
+
+sensor:
+  - platform: adc
+    name: Battery voltage
+    pin: GPIO1
+    attenuation: 12db
+    update_interval: 60s
+    filters:
+      - multiply: 2.0
+
+spi:
+  clk_pin: GPIO7
+  mosi_pin: GPIO9
+
+online_image:
+  - id: clayr_day
+    url: ${clayr_url}
+    format: PNG
+    type: BINARY
+    update_interval: never
+    on_download_finished:
+      - component.update: epaper
+    on_error:
+      - logger.log: "Couldn't fetch Clayr's picture"
+
+display:
+  - platform: waveshare_epaper
+    id: epaper
+    model: 7.50inv2
+    cs_pin: GPIO10
+    dc_pin: GPIO11
+    reset_pin:
+      number: GPIO12
+      inverted: false
+    busy_pin:
+      number: GPIO13
+      inverted: true
+    update_interval: never
+    # If the picture comes out inverted, use: it.image(0, 0, id(clayr_day), COLOR_OFF, COLOR_ON);
+    lambda: |-
+      it.image(0, 0, id(clayr_day));

@@ -1,20 +1,23 @@
-"""sensor.clayr_today: today in one line, with its counts (BR-OUT-03)."""
+"""sensor.clayr_today: today in one line, with its counts (BR-OUT-03); sensor.clayr_screen:
+changes when the screen's picture of today would change (BR-SCR-08)."""
 
 from __future__ import annotations
 
 from typing import Any
 
 from homeassistant.components.sensor import SensorEntity
+from homeassistant.const import EntityCategory
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import model
 from .const import DOMAIN
 from .helpers import add_listener
+from .screen import fingerprint
 
 
 async def async_setup_entry(hass, entry, async_add_entities: AddConfigEntryEntitiesCallback) -> None:
-    async_add_entities([TodaySensor(entry)])
+    async_add_entities([TodaySensor(entry), ScreenSensor(entry)])
 
 
 class TodaySensor(SensorEntity):
@@ -57,3 +60,26 @@ class TodaySensor(SensorEntity):
             "overdue": s["overdue"],
             "todos": s["todos"],
         }
+
+
+class ScreenSensor(TodaySensor):
+    """BR-SCR-08: a short code that changes whenever today's picture would change.
+
+    The screen watches it and fetches a new picture when it changes.
+    """
+
+    _attr_translation_key = "screen"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_icon = "mdi:tablet"
+
+    def __init__(self, entry) -> None:
+        super().__init__(entry)
+        self._attr_unique_id = f"{entry.entry_id}_screen"
+
+    @property
+    def native_value(self) -> str | None:
+        return fingerprint(self._day) if self._day else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return {}

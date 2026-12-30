@@ -20,12 +20,13 @@
     "step": {
       "init": {
         "title": "Clayr day planner",
-        "description": "Pick what the day planner reads. It only reads these; it never changes them. Jobs and job sessions from Household Management are found by themselves: routine and scheduled jobs go on their days.",
+        "description": "Pick what the day planner reads. It only reads these; it never changes them. Jobs and job sessions from Household Management are found by themselves: routine and scheduled jobs go on their days.\n\nScreen picture for an e-paper screen on your network: {screen_url}\nAdd ?day=1 for tomorrow, up to ?day=6.",
         "data": {
           "calendars": "Calendars",
           "todo_lists": "To-do lists (items with a due date show on that day)",
           "weather": "Weather forecast",
-          "people": "People (in the order their jobs show)"
+          "people": "People (in the order their jobs show)",
+          "new_screen_key": "Make a new screen key (the old address stops working)"
         }
       }
     }
@@ -34,6 +35,9 @@
     "sensor": {
       "today": {
         "name": "Today"
+      },
+      "screen": {
+        "name": "Screen"
       }
     }
   },

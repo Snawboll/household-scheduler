@@ -38,6 +38,9 @@ messages. Tests use `person.alex` and `person.sam` and made-up jobs.
 | `sources.py` | The readers: HA states and read-only actions in, plain dicts out. |
 | `planner.py` | Keeps what's slow to read (calendars, to-dos, forecast), refreshes it, builds days on request, and tells listeners when they change. |
 | `helpers.py` | Finding the planner, and the listener registry (it outlives a reload, so the card stays subscribed). |
+| `render.py` | The e-paper screen's picture of a day (Pillow, no HA imports). `tests/test_render.py`. |
+| `screen.py` | Serves that picture at `/api/clayr/screen/<key>.png` (local network only) and the screen key. |
+| `esphome/clayr-screen.yaml` | ESPHome config for the reTerminal E1001 that shows the picture. |
 | `services.py` | `clayr.get_day`. `websocket.py` the card's `clayr/subscribe`. `sensor.py` `sensor.clayr_today`. |
 | `config_flow.py` | Setup and Configure: one page, everything kept in the entry's options. |
 | `frontend.py` | Serves the card and keeps one dashboard resource for it, with the version in the URL. |

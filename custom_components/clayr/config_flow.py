@@ -14,6 +14,9 @@ from homeassistant.helpers import selector
 import voluptuous as vol
 
 from .const import CONF_CALENDARS, CONF_PEOPLE, CONF_TODO_LISTS, CONF_WEATHER, DOMAIN, TITLE
+from .screen import SCREEN_KEY, new_key, screen_url
+
+NEW_SCREEN_KEY = "new_screen_key"
 
 
 def _schema(current: dict[str, Any]) -> vol.Schema:
@@ -61,9 +64,23 @@ class ClayrConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class ClayrOptionsFlow(OptionsFlow):
-    """BR-SET-02: Configure shows the same page, filled in with what's set."""
+    """BR-SET-02: Configure shows the same page, filled in with what's set.
+
+    BR-SCR-06: it also shows the screen picture's address, and can make a new key for it.
+    """
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         if user_input is not None:
+            if user_input.get(NEW_SCREEN_KEY):
+                self.hass.config_entries.async_update_entry(
+                    self.config_entry, data={**self.config_entry.data, SCREEN_KEY: new_key()}
+                )
             return self.async_create_entry(data=_clean(user_input))
-        return self.async_show_form(step_id="init", data_schema=_schema(dict(self.config_entry.options)))
+        schema = _schema(dict(self.config_entry.options)).extend(
+            {vol.Optional(NEW_SCREEN_KEY, default=False): selector.BooleanSelector()}
+        )
+        return self.async_show_form(
+            step_id="init",
+            data_schema=schema,
+            description_placeholders={"screen_url": screen_url(self.hass, self.config_entry)},
+        )

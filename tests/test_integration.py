@@ -319,3 +319,58 @@ async def test_jobs_are_found_by_their_integration(hass, fakes):  # BR-JOB-01
     names = sorted(j["name"] for g in day["jobs"]["groups"] for r in g["rooms"] for j in r["jobs"])
     assert names == ["Bins", "Mop"]
 
+
+
+# ------------------------------------------------------------ BR-SCR in HA
+
+
+async def test_screen_picture_is_served_with_its_key(hass, fakes, hass_client_no_auth):  # BR-SCR-06 BR-SCR-07 BR-SCR-09
+    from unittest.mock import patch
+
+    from homeassistant.setup import async_setup_component
+
+    assert await async_setup_component(hass, "http", {})
+    entry = await _setup(hass)
+    key = entry.data["screen_key"]
+    assert len(key) >= 30
+    client = await hass_client_no_auth()
+    resp = await client.get(f"/api/clayr/screen/{key}.png")
+    assert resp.status == 200
+    assert resp.content_type == "image/png"
+    assert (await resp.read())[:8] == b"\x89PNG\r\n\x1a\n"
+    assert (await client.get(f"/api/clayr/screen/{key}.png?day=6&battery=55&select=0")).status == 200
+    assert (await client.get(f"/api/clayr/screen/{key}.png?day=7")).status == 400
+    assert (await client.get(f"/api/clayr/screen/{key}.png?day=x")).status == 400
+    assert (await client.get("/api/clayr/screen/wrong.png")).status == 404
+    with patch("custom_components.clayr.screen.is_local", return_value=False):
+        assert (await client.get(f"/api/clayr/screen/{key}.png")).status == 403
+    with patch("custom_components.clayr.screen.is_cloud_connection", return_value=True):
+        assert (await client.get(f"/api/clayr/screen/{key}.png")).status == 403
+
+
+async def test_configure_shows_the_screen_address_and_makes_a_new_key(hass, fakes):  # BR-SCR-06
+    entry = await _setup(hass)
+    old = entry.data["screen_key"]
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    assert old in result["description_placeholders"]["screen_url"]
+    result = await hass.config_entries.options.async_configure(result["flow_id"], OPTIONS)
+    await hass.async_block_till_done()
+    assert entry.data["screen_key"] == old  # kept unless asked
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    await hass.config_entries.options.async_configure(result["flow_id"], {**OPTIONS, "new_screen_key": True})
+    await hass.async_block_till_done()
+    assert entry.data["screen_key"] != old
+
+
+async def test_screen_sensor_changes_with_the_day(hass, fakes, freezer):  # BR-SCR-08
+    from pytest_homeassistant_custom_component.common import async_fire_time_changed
+
+    await _setup(hass)
+    state = hass.states.get("sensor.clayr_screen")
+    assert state is not None and len(state.state) == 12
+    before = state.state
+    _jobs_sensor(hass, "dust", "job", "due", _job_attrs("Dust"))
+    freezer.tick(timedelta(seconds=2))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.clayr_screen").state != before

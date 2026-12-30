@@ -1,0 +1,98 @@
+"""The e-paper screen's picture, served at an address with its own key (BR-SCR-06, BR-SCR-07).
+
+The screen can't sign in to Home Assistant, so the picture has its own long random key in
+its address instead of a Home Assistant token: someone who learns the address can see the
+picture and nothing else. It's served only to the local network, never through Home
+Assistant Cloud.
+"""
+
+from __future__ import annotations
+
+from datetime import timedelta
+import hashlib
+import hmac
+from ipaddress import ip_address
+import json
+import secrets
+from typing import Any
+
+from aiohttp import web
+from homeassistant.components.http import KEY_HASS, HomeAssistantView
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.network import NoURLAvailableError, get_url, is_cloud_connection
+from homeassistant.util import dt as dt_util
+from homeassistant.util.network import is_local
+
+from . import render
+from .helpers import get_planner
+
+SCREEN_KEY = "screen_key"
+SCREEN_PATH = "/api/clayr/screen/{key}.png"
+MAX_DAY = 6
+
+
+def new_key() -> str:
+    return secrets.token_urlsafe(24)
+
+
+def screen_key(entry: ConfigEntry) -> str | None:
+    return entry.data.get(SCREEN_KEY)
+
+
+def screen_url(hass: HomeAssistant, entry: ConfigEntry) -> str:
+    """The picture's full local address, for Configure to show (BR-SCR-06)."""
+    path = SCREEN_PATH.format(key=screen_key(entry) or "…")
+    try:
+        return get_url(hass, allow_external=False, allow_cloud=False) + path
+    except NoURLAvailableError:
+        return path
+
+
+def fingerprint(day: dict[str, Any]) -> str:
+    """BR-SCR-08: changes whenever what the picture shows of the day changes."""
+    return hashlib.sha256(json.dumps(day, sort_keys=True, default=str).encode()).hexdigest()[:12]
+
+
+class ScreenView(HomeAssistantView):
+    """GET /api/clayr/screen/<key>.png?day=0..6&battery=0..100&select=N"""
+
+    url = "/api/clayr/screen/{key}.png"
+    name = "api:clayr:screen"
+    requires_auth = False
+
+    async def get(self, request: web.Request, key: str) -> web.Response:
+        hass: HomeAssistant = request.app[KEY_HASS]
+        planner = get_planner(hass)
+        expected = screen_key(planner.entry) if planner else None
+        if not expected or not hmac.compare_digest(key.encode(), expected.encode()):
+            return web.Response(status=404)
+        # BR-SCR-06: local network only.
+        try:
+            local = is_local(ip_address(request.remote or ""))
+        except ValueError:
+            local = False
+        if is_cloud_connection(hass) or not local:
+            return web.Response(status=403)
+        try:
+            offset = int(request.query.get("day", "0"))
+            battery = request.query.get("battery")
+            battery_pct = None if battery in (None, "") else max(0, min(100, round(float(battery))))
+            sel = request.query.get("select")
+            select = None if sel in (None, "") else int(sel)
+        except ValueError:
+            return web.Response(status=400, text="day must be 0 to 6, battery 0 to 100, select a number")
+        if not 0 <= offset <= MAX_DAY:
+            return web.Response(status=400, text="day must be 0 to 6")
+        now = dt_util.now()
+        days = await planner.async_days(now.date() + timedelta(days=offset), 1)
+        image = await hass.async_add_executor_job(_png, days[0], now, battery_pct, select)
+        return web.Response(body=image, content_type="image/png", headers={"Cache-Control": "no-store"})
+
+
+def _png(day: dict[str, Any], now, battery: int | None, select: int | None) -> bytes:
+    return render.png(render.render_day(day, now=now, battery=battery, select=select))
+
+
+def async_setup_screen(hass: HomeAssistant) -> None:
+    hass.http.register_view(ScreenView())

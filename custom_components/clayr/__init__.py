@@ -11,6 +11,7 @@ from homeassistant.helpers.typing import ConfigType
 from .const import DOMAIN
 from .frontend import async_remove_card_resource, async_setup_frontend
 from .planner import Planner
+from .screen import SCREEN_KEY, async_setup_screen, new_key
 from .services import async_setup_services
 from .websocket import async_setup_websocket
 
@@ -25,10 +26,14 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     async_setup_services(hass)
     async_setup_websocket(hass)
     await async_setup_frontend(hass)
+    async_setup_screen(hass)
     return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ClayrConfigEntry) -> bool:
+    # BR-SCR-06: the screen picture's key is made once, at the first setup.
+    if not entry.data.get(SCREEN_KEY):
+        hass.config_entries.async_update_entry(entry, data={**entry.data, SCREEN_KEY: new_key()})
     planner = Planner(hass, entry)
     entry.runtime_data = planner
     await planner.async_start()

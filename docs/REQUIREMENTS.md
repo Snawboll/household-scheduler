@@ -84,6 +84,21 @@ Each ID is either referenced by a test (in `tests/`) or listed in `tests/test_tr
 | BR-UI-10 | A tapped job's tile goes at once, without waiting for Home Assistant. It stays hidden until new days show the job changed, or 30 seconds pass; if the call fails it comes straight back. |
 | BR-UI-11 | Under the day's weather, a small graph shows the day's hours across the whole day, midnight to midnight, wherever the forecast or the record starts: the temperature as a line with the day's high and low marked (on today, the hours already past from the record, BR-WX-03, in grey, with the past shaded and a line at the current time), rain from the forecast as bars, and an hour label every 3 hours. A day with fewer than two hours known has no graph. |
 
+## E-paper screen (BR-SCR)
+
+| ID | Requirement |
+|---|---|
+| BR-SCR-01 | Clayr draws one day as an 800x480 PNG picture for a 7.5" e-paper screen: a header with the day ("Today, Wednesday 30 December", "Tomorrow, …"), its weather line and how many jobs and overdue ones; events and to-dos on the left; jobs on the right; and a footer with when it was drawn, a key to the job marks and the battery level when the screen gives one. |
+| BR-SCR-02 | Every pixel is black or white, because ESPHome drives the reTerminal E1001's panel in black and white only. Text isn't anti-aliased. Light grey (past events, the recorded hours of the graph, dividers) is drawn as every other pixel. |
+| BR-SCR-03 | On the header's right, the day's temperatures across the whole day, midnight to midnight: on today the recorded hours (BR-WX-03) dotted and the forecast solid, with a line at the current time; the high and low marked; labels at 12am, 6am, 12pm and 6pm. With no hours it says "No hourly forecast". |
+| BR-SCR-04 | Jobs show as a column for each of setup's people with jobs that day (two people: one column each), then Anyone's jobs under them, smaller, in two columns. Within each, routine jobs come first, then overdue ones, then the rest, each in the day's order (BR-JOB-06). A routine job has a round mark and any other job a square one: filled when overdue, half filled when in progress, open otherwise. A staged job shows its stage ("Shopping: Put away (3/3)"). Names too long are cut with "…"; jobs that don't fit are counted as "+N more". |
+| BR-SCR-05 | The left side lists the day's events (all day first, then timed ones with their start time, an ended one on today drawn light) and the day's to-dos, overdue ones marked "late". |
+| BR-SCR-06 | The picture is served at `/api/clayr/screen/<key>.png` without signing in. The key is long and random, made at the first setup and kept in the config entry; Configure shows the full local address and can make a new key, which stops the old address working. A wrong key gets 404. The picture is served only to the local network: a request through Home Assistant Cloud or from outside the local network gets 403. |
+| BR-SCR-07 | `?day=0` to `?day=6` picks today or a day ahead (anything else gets 400); `?battery=0..100` adds the battery level to the footer. |
+| BR-SCR-08 | `sensor.clayr_screen` (diagnostic) holds a short code that changes whenever today's day changes, so the screen knows when to fetch a new picture. |
+| BR-SCR-09 | `?select=N` draws the Nth job the picture shows highlighted, white on black. The order is each person's column top to bottom, then Anyone's columns. A number past the last job highlights nothing. |
+| BR-SCR-10 | The repo has an ESPHome config for the reTerminal E1001 on USB power (`esphome/clayr-screen.yaml`): it fetches the picture from the address in the owner's secrets, shows it, fetches again when `sensor.clayr_screen` changes (at most every 30 seconds) and every 30 minutes; the left white button shows the previous day, the right white button the next day (up to 6 ahead), the green button fetches again, and it goes back to today 2 minutes after the last press. |
+
 ## Non-functional (NFR)
 | ID | Requirement |
 |---|---|
@@ -91,4 +106,4 @@ Each ID is either referenced by a test (in `tests/`) or listed in `tests/test_tr
 
 ## Later
 
-From the design (household wiki, Projects › Day planner): the scheduler and the weekly rhythm (phase 2); Next stage, Skip and Timer on the card, and starting a block as a session (phase 3); money, shopping and house (phase 4); getting ready for events (phase 5); Google Calendar output (parked).
+From the design (household wiki, Projects › Day planner): the scheduler and the weekly rhythm (phase 2); Next stage, Skip and Timer on the card, and starting a block as a session (phase 3); money, shopping and house (phase 4); getting ready for events (phase 5); Google Calendar output (parked); marking the highlighted job done from the e-paper screen (BR-SCR-09 draws the highlight; the Done itself waits for the owner's OK on how).
