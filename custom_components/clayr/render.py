@@ -17,8 +17,8 @@ from typing import Any
 from PIL import Image, ImageDraw, ImageFont
 
 WIDTH, HEIGHT = 800, 480
-# Drawing levels. DARK ends up black and LIGHT a dotted pattern (BR-SCR-02).
-BLACK, DARK, LIGHT, WHITE = 0, 85, 170, 255
+# Drawing levels. DARK ends up black, LIGHT every other pixel and FAINT one pixel in four (BR-SCR-02).
+BLACK, DARK, LIGHT, FAINT, WHITE = 0, 85, 170, 230, 255
 
 _FOOTER_H = 26
 _LEFT_W = 235
@@ -107,7 +107,10 @@ def _graph(draw: ImageDraw.ImageDraw, hours: list[dict[str, Any]], box: tuple[in
     if now is not None:
         nx = x0 + (x1 - x0) * (now.hour + now.minute / 60) / 24
         draw.line((nx, plot_top - 2, nx, plot_bottom + 2), fill=BLACK, width=1)
-    draw.line((x0, plot_bottom, x1, plot_bottom), fill=LIGHT)
+    every = [xy(h, t) for h, t, _ in points]
+    if len(every) > 1:
+        draw.polygon([(every[0][0], plot_bottom), *every, (every[-1][0], plot_bottom)], fill=FAINT)
+    draw.line((x0, plot_bottom, x1, plot_bottom), fill=BLACK)
     past = [xy(h, t) for h, t, p in points if p]
     future = [xy(h, t) for h, t, p in points if not p]
     if past and future:
@@ -127,6 +130,55 @@ def _graph(draw: ImageDraw.ImageDraw, hours: list[dict[str, Any]], box: tuple[in
     draw.text((min(hx, x1 - 26), hy - 13), f"{round(hi_pt[1])}°", font=small, fill=BLACK)
     lx, ly = xy(lo_pt[0], lo_pt[1])
     draw.text((max(lx - 30, x0), ly - 12), f"{round(lo_pt[1])}°", font=small, fill=BLACK)
+
+
+def _icon(draw: ImageDraw.ImageDraw, x: int, y: int, kind: str) -> None:
+    """Small 14x14 line icons for the section headings."""
+    if kind == "calendar":
+        draw.rounded_rectangle((x, y + 2, x + 13, y + 14), radius=2, outline=BLACK, width=1)
+        draw.rectangle((x, y + 2, x + 13, y + 5), fill=BLACK)
+        draw.line((x + 3, y, x + 3, y + 3), fill=BLACK, width=2)
+        draw.line((x + 10, y, x + 10, y + 3), fill=BLACK, width=2)
+        for dx, dy in ((3, 8), (7, 8), (11, 8), (3, 11), (7, 11)):
+            draw.point((x + dx, y + dy), fill=BLACK)
+    elif kind == "person":
+        draw.ellipse((x + 4, y, x + 10, y + 6), fill=BLACK)
+        draw.chord((x + 1, y + 7, x + 13, y + 19), 180, 360, fill=BLACK)
+    elif kind == "bell":
+        draw.chord((x + 2, y + 1, x + 12, y + 13), 180, 360, fill=BLACK)
+        draw.rectangle((x + 2, y + 7, x + 12, y + 10), fill=BLACK)
+        draw.line((x, y + 11, x + 14, y + 11), fill=BLACK, width=2)
+        draw.ellipse((x + 5, y + 12, x + 9, y + 15), fill=BLACK)
+    elif kind == "bolt":
+        draw.polygon(((x + 8, y), (x + 2, y + 8), (x + 7, y + 8), (x + 5, y + 15), (x + 12, y + 6),
+                      (x + 7, y + 6)), fill=BLACK)
+    elif kind == "snow":
+        cx, cy = x + 7, y + 8
+        for dx, dy in ((0, 7), (6, 3.5), (6, -3.5)):
+            draw.line((cx - dx, cy - dy, cx + dx, cy + dy), fill=BLACK, width=2)
+    elif kind == "clock":
+        draw.ellipse((x, y + 1, x + 14, y + 15), outline=BLACK, width=2)
+        draw.line((x + 7, y + 4, x + 7, y + 8, x + 10, y + 10), fill=BLACK, width=2)
+
+
+def _heading(draw: ImageDraw.ImageDraw, x: int, y: int, text: str, icon: str | None = None,
+             font=None) -> None:
+    """A section heading: an icon and the name in bold."""
+    font = font or _font(16)
+    if icon:
+        _icon(draw, x, y + 2, icon)
+        x += 20
+    _bold(draw, (x, y), text, font)
+
+
+def _bold(draw: ImageDraw.ImageDraw, xy: tuple[float, float], text: str, font) -> None:
+    """Bold from the one font: the text drawn twice, a pixel apart."""
+    draw.text(xy, text, font=font, fill=BLACK)
+    draw.text((xy[0] + 1, xy[1]), text, font=font, fill=BLACK)
+
+
+def _panel(draw: ImageDraw.ImageDraw, box: tuple[float, float, float, float]) -> None:
+    draw.rounded_rectangle(box, radius=8, outline=BLACK, width=1)
 
 
 def _job_label(job: dict[str, Any]) -> str:
@@ -264,9 +316,9 @@ def _week_strip(draw, week: list[dict[str, Any]], shown: str, y0: int, height: i
         on = d["date"] == shown
         ink, paper = (WHITE, BLACK) if on else (BLACK, WHITE)
         if on:
-            draw.rectangle((x0, y0, x1, y0 + height), fill=BLACK)
+            draw.rounded_rectangle((x0, y0, x1, y0 + height), radius=7, fill=BLACK)
         else:
-            draw.rectangle((x0, y0, x1, y0 + height), outline=BLACK, width=1)
+            draw.rounded_rectangle((x0, y0, x1, y0 + height), radius=7, outline=BLACK, width=1)
         when = date.fromisoformat(d["date"])
         draw.text((x0 + 6, y0 + 4), "Today" if d.get("today") else when.strftime("%a"), font=mid, fill=ink)
         num = str(when.day)
@@ -367,7 +419,7 @@ def _draw(day, now, week, reminders, now_info, title, battery, select):
     img = Image.new("L", (WIDTH, HEIGHT), WHITE)
     draw = ImageDraw.Draw(img)
     draw.fontmode = "1"  # no anti-aliasing: the screen has no greys
-    mid24, mid, body, small = _font(24), _font(17), _font(16), _font(13)
+    mid24, body, small = _font(24), _font(16), _font(13)
     today = now.date()
     the_day = date.fromisoformat(day["date"])
     shown: list[dict[str, Any]] = []
@@ -390,16 +442,15 @@ def _draw(day, now, week, reminders, now_info, title, battery, select):
     if week:
         _week_strip(draw, week, day["date"], 4, strip_h)
     y0 = strip_h + 10 if week else 10
-    draw.text((_PAD, y0), _fit(draw, _day_title(the_day, today), mid24, 450), font=mid24, fill=BLACK)
+    _bold(draw, (_PAD, y0), _fit(draw, _day_title(the_day, today), mid24, 450), mid24)
     now_text = _now_line(now_info) if day.get("today") else ""
     line2 = " · ".join(t for t in (now_text, _weather_line(day.get("weather"))) if t)
     draw.text((_PAD, y0 + 30), _fit(draw, line2, body, 450), font=body, fill=BLACK)
     header_bottom = y0 + 56
     _graph(draw, day.get("hourly") or [], (480, y0 - 4, WIDTH - _PAD, header_bottom - 2),
            now if day.get("today") else None)
-    draw.line((0, header_bottom, WIDTH, header_bottom), fill=BLACK, width=2)
 
-    top, bottom = header_bottom + 8, HEIGHT - _FOOTER_H - 6
+    top, bottom = header_bottom + 10, HEIGHT - _FOOTER_H - 8
     line_h = 21
     job_h, job_font = 18, _font(14)  # BR-SCR-04: jobs in a smaller size
 
@@ -412,9 +463,9 @@ def _draw(day, now, week, reminders, now_info, title, battery, select):
     if parts:
         rows_e = (len(parts) + 1) // 2
         y = bottom - 24 - 20 * rows_e + 2
-        jobs_bottom = y - 8
-        draw.line((cols[0], y - 4, WIDTH - _PAD, y - 4), fill=LIGHT)
-        draw.text((cols[0], y), "Energy", font=mid, fill=BLACK)
+        jobs_bottom = y - 16
+        _panel(draw, (cols[0] - 8, y - 6, WIDTH - 6, bottom + 2))
+        _heading(draw, cols[0], y - 1, "Energy", "bolt")
         y += 24
         cell = (WIDTH - _PAD - cols[0]) // 2
         for n_p, part in enumerate(parts):
@@ -425,10 +476,10 @@ def _draw(day, now, week, reminders, now_info, title, battery, select):
     if reminders is not None:
         rows = reminders[:4] if len(reminders) <= 4 else reminders[:3]
         height = 24 + 18 * max(1, len(rows) + (len(reminders) > 4))
-        y = jobs_bottom - height
-        jobs_bottom = y - 8
-        draw.line((cols[0], y - 4, WIDTH - _PAD, y - 4), fill=LIGHT)
-        draw.text((cols[0], y), "Reminders", font=mid, fill=BLACK)
+        y = jobs_bottom - height + 2
+        _panel(draw, (cols[0] - 8, y - 6, WIDTH - 6, jobs_bottom + 2))
+        jobs_bottom = y - 16
+        _heading(draw, cols[0], y - 1, "Reminders", "bell")
         y += 24
         if not reminders:
             draw.text((cols[0] + 15, y + 2), "No reminders coming up", font=small, fill=DARK)
@@ -464,7 +515,7 @@ def _draw(day, now, week, reminders, now_info, title, battery, select):
         if not room_for(24 + job_h):
             hidden += len(section["jobs"])
             continue
-        draw.text((cols[col], y), f"{section['name']} ({section['count']})", font=mid, fill=BLACK)
+        _heading(draw, cols[col], y, f"{section['name']} ({section['count']})", "person")
         y += 24
         if not section["jobs"]:
             draw.text((cols[col], y), "Nothing today", font=job_font, fill=DARK)
@@ -486,10 +537,10 @@ def _draw(day, now, week, reminders, now_info, title, battery, select):
         status, zone_lines, flags = air_con_lines(ac)
         rows = bool(status) + len(zone_lines[:4]) + len(flags[:3])
         y = bottom - 24 - 18 * rows + 2
-        events_bottom = y - 8
+        events_bottom = y - 16
         width = _LEFT_W - 2 * _PAD
-        draw.line((_PAD, y - 4, _LEFT_W - _PAD, y - 4), fill=LIGHT)
-        draw.text((_PAD, y), "Air con", font=mid, fill=BLACK)
+        _panel(draw, (6, y - 6, _LEFT_W - 6, bottom + 2))
+        _heading(draw, _PAD, y - 1, "Air con", "snow")
         y += 24
         if status:
             draw.text((_PAD, y + 1), _fit(draw, status, small, width), font=small, fill=BLACK)
@@ -510,7 +561,7 @@ def _draw(day, now, week, reminders, now_info, title, battery, select):
 
     # ---- left: the day's events and to-dos (BR-SCR-05)
     y = top
-    draw.text((_PAD, y), "Events", font=mid, fill=BLACK)
+    _heading(draw, _PAD, y, "Events", "calendar")
     y += 24
     events = day.get("events") or []
     if not events:
@@ -535,7 +586,7 @@ def _draw(day, now, week, reminders, now_info, title, battery, select):
     todos = day.get("todos") or []
     if todos and y + 24 + line_h <= events_bottom:
         y += 6
-        draw.text((_PAD, y), "To-dos", font=mid, fill=BLACK)
+        _heading(draw, _PAD, y, "To-dos")
         y += 24
         for n_td, t in enumerate(todos):
             if y + 2 * line_h > events_bottom and n_td < len(todos) - 1:
@@ -553,7 +604,7 @@ def _draw(day, now, week, reminders, now_info, title, battery, select):
                     later.append((date.fromisoformat(d["date"]), ev))
     if later and y + 30 + 18 <= events_bottom:
         y += 8
-        draw.text((_PAD, y), "Later this week", font=mid, fill=BLACK)
+        _heading(draw, _PAD, y, "Later this week", "clock")
         y += 24
         for n_l, (when, ev) in enumerate(later):
             if y + 2 * 18 > events_bottom and n_l < len(later) - 1:
@@ -567,10 +618,10 @@ def _draw(day, now, week, reminders, now_info, title, battery, select):
             draw.text((_PAD + lw, y), _fit(draw, ev["title"], body, _LEFT_W - _PAD - lw - _PAD), font=body,
                       fill=BLACK)
             y += 19
-    draw.line((_LEFT_W, top - 2, _LEFT_W, bottom), fill=LIGHT, width=1)
+    _panel(draw, (6, top - 6, _LEFT_W - 6, events_bottom + 2))
+    _panel(draw, (cols[0] - 8, top - 6, WIDTH - 6, jobs_bottom + 2))
 
     # ---- footer
-    draw.line((0, HEIGHT - _FOOTER_H, WIDTH, HEIGHT - _FOOTER_H), fill=LIGHT)
     foot = f"{title} · updated {_clock(now)}"
     draw.text((_PAD, HEIGHT - _FOOTER_H + 5), foot, font=small, fill=DARK)
     x = WIDTH - _PAD
@@ -588,10 +639,25 @@ def _draw(day, now, week, reminders, now_info, title, battery, select):
 
 
 def _black_and_white(img: Image.Image) -> Image.Image:
-    """BR-SCR-02: every pixel black or white; light grey becomes every other pixel."""
+    """BR-SCR-02: every pixel black or white; light grey becomes every other pixel and the
+    faintest grey one pixel in four."""
     solid = img.point(lambda v: BLACK if v < 128 else WHITE)
     grey = img.point(lambda v: 255 if 128 <= v < 213 else 0)
-    return Image.composite(_checker(), solid, grey)
+    faint = img.point(lambda v: 255 if 213 <= v < 250 else 0)
+    out = Image.composite(_checker(), solid, grey)
+    return Image.composite(_sparse(), out, faint)
+
+
+@lru_cache(maxsize=1)
+def _sparse() -> Image.Image:
+    out = Image.new("L", (WIDTH, HEIGHT), WHITE)
+    tile = Image.new("L", (4, 4), WHITE)
+    tile.putpixel((0, 0), BLACK)
+    tile.putpixel((2, 2), BLACK)
+    for x in range(0, WIDTH, 4):
+        for y in range(0, HEIGHT, 4):
+            out.paste(tile, (x, y))
+    return out
 
 
 @lru_cache(maxsize=1)
