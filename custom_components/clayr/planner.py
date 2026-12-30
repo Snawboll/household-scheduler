@@ -22,6 +22,7 @@ from . import model, sources
 from .const import (
     CONF_CALENDARS,
     CONF_PEOPLE,
+    CONF_REMINDER_LABEL,
     CONF_TODO_LISTS,
     CONF_WEATHER,
     JOB_DEBOUNCE_SECONDS,
@@ -179,6 +180,21 @@ class Planner:
             start=start,
             count=count,
         )
+
+    @callback
+    def reminders(self) -> list[dict[str, Any]]:
+        """BR-SCR-11: jobs with the reminder label chosen in setup, soonest first."""
+        return model.reminders(
+            sources.read_jobs(self.hass, sources.jobs_entities(self.hass)),
+            self.options.get(CONF_REMINDER_LABEL),
+            dt_util.now().date(),
+        )
+
+    @callback
+    def reminders_or_none(self) -> list[dict[str, Any]] | None:
+        """The reminders, or None when setup has no reminder label (the screen leaves the
+        section out)."""
+        return self.reminders() if self.options.get(CONF_REMINDER_LABEL) else None
 
     @callback
     def people(self) -> list[dict[str, Any]]:

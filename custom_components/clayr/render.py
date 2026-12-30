@@ -22,7 +22,7 @@ BLACK, DARK, LIGHT, WHITE = 0, 85, 170, 255
 
 _HEADER_H = 92
 _FOOTER_H = 26
-_LEFT_W = 215
+_LEFT_W = 235
 _PAD = 14
 
 
@@ -152,43 +152,60 @@ def _bullet(draw: ImageDraw.ImageDraw, x: int, y: int, job: dict[str, Any], ink:
         shape(box, outline=ink, width=1)
 
 
-def screen_sections(day: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
-    """BR-SCR-04: each person's section and the Anyone section, each job list in screen order.
+def screen_sections(day: dict[str, Any]) -> list[dict[str, Any]]:
+    """BR-SCR-04: each person's section, its jobs in screen order. Anyone's jobs aren't shown.
 
     Within a section: routine jobs first, then overdue ones, then the rest, each in the
     day's own order (BR-JOB-06).
     """
-    people, anyone = [], None
+    people = []
     for group in (day.get("jobs") or {}).get("groups") or []:
+        if group["person"] is None:
+            continue
         jobs = [j for room in group["rooms"] for j in room["jobs"]]
         ordered = [j for _, j in sorted(enumerate(jobs), key=lambda p: (not p[1].get("routine"),
                                                                          not p[1].get("overdue"), p[0]))]
-        section = {"name": group["name"], "person": group["person"], "count": group["count"], "jobs": ordered}
-        if group["person"] is None:
-            anyone = section
-        else:
-            people.append(section)
-    return people, anyone
+        people.append({"name": group["name"], "person": group["person"], "count": len(ordered), "jobs": ordered})
+    return people
 
 
 def render_day(
     day: dict[str, Any],
     *,
     now: datetime,
+    upcoming: list[dict[str, Any]] | None = None,
+    reminders: list[dict[str, Any]] | None = None,
     title: str = "Clayr",
     battery: int | None = None,
     select: int | None = None,
 ) -> Image.Image:
     """The day as an 800x480 black-and-white image (BR-SCR-01)."""
-    return _draw(day, now, title, battery, select)[0]
+    return _draw(day, now, upcoming or [], reminders, title, battery, select)[0]
 
 
-def shown_jobs(day: dict[str, Any], *, now: datetime) -> list[dict[str, Any]]:
+def shown_jobs(day: dict[str, Any], *, now: datetime, reminders: list[dict[str, Any]] | None = None
+               ) -> list[dict[str, Any]]:
     """BR-SCR-09: the jobs the picture shows, in the order the highlight moves through them."""
-    return _draw(day, now, "Clayr", None, None)[1]
+    return _draw(day, now, [], reminders, "Clayr", None, None)[1]
 
 
-def _draw(day, now, title, battery, select):
+def _short_date(day: date) -> str:
+    return f"{day.strftime('%a')} {day.day} {day.strftime('%b')}"
+
+
+def _due_text(r: dict[str, Any]) -> str:
+    """BR-SCR-11: "today", "tomorrow", "Fri 2 Jan (in 3 days)", "was due Mon 28 Dec"."""
+    due = date.fromisoformat(r["next_due"])
+    if r["days"] < 0:
+        return f"was due {_short_date(due)}"
+    if r["days"] == 0:
+        return "due today"
+    if r["days"] == 1:
+        return "due tomorrow"
+    return f"due {_short_date(due)} (in {r['days']} days)"
+
+
+def _draw(day, now, upcoming, reminders, title, battery, select):
     img = Image.new("L", (WIDTH, HEIGHT), WHITE)
     draw = ImageDraw.Draw(img)
     draw.fontmode = "1"  # no anti-aliasing: the screen has no greys
@@ -196,6 +213,7 @@ def _draw(day, now, title, battery, select):
     today = now.date()
     the_day = date.fromisoformat(day["date"])
     shown: list[dict[str, Any]] = []
+    people = screen_sections(day)
 
     def job_row(job, x, y, width, font, height) -> None:
         """One job, highlighted (white on black) when it's the selected one (BR-SCR-09)."""
@@ -212,8 +230,9 @@ def _draw(day, now, title, battery, select):
     # ---- header: the day, its weather and (on today) the whole day's temperatures
     draw.text((_PAD, 10), _fit(draw, _day_title(the_day, today), big, 450), font=big, fill=BLACK)
     draw.text((_PAD, 50), _fit(draw, _weather_line(day.get("weather")), mid, 450), font=mid, fill=BLACK)
-    s = day.get("summary") or {}
-    counts = f"{s.get('jobs', 0)} jobs, {s.get('overdue', 0)} overdue" if s.get("jobs") else "No jobs"
+    n_jobs = sum(len(p["jobs"]) for p in people)
+    n_late = sum(1 for p in people for j in p["jobs"] if j.get("overdue"))
+    counts = f"{n_jobs} jobs, {n_late} overdue" if n_jobs else "No jobs"
     draw.text((_PAD, 72), counts, font=small, fill=DARK)
     _graph(draw, day.get("hourly") or [], (480, 8, WIDTH - _PAD, _HEADER_H - 2),
            now if day.get("today") else None)
@@ -221,17 +240,39 @@ def _draw(day, now, title, battery, select):
 
     top, bottom = _HEADER_H + 10, HEIGHT - _FOOTER_H - 6
     line_h = 21
-    people, anyone = screen_sections(day)
 
-    # ---- right: a column for each person (BR-SCR-04)
+    # ---- right, bottom: jobs with reminders and when they're due (BR-SCR-11)
     col_w = (WIDTH - _LEFT_W - 3 * _PAD) // 2
     cols = [_LEFT_W + _PAD, _LEFT_W + 2 * _PAD + col_w]
+    jobs_bottom = bottom
+    if reminders is not None:
+        rows = reminders[:4] if len(reminders) <= 4 else reminders[:3]
+        height = 24 + 18 * max(1, len(rows) + (len(reminders) > 4))
+        y = bottom - height
+        jobs_bottom = y - 8
+        draw.line((cols[0], y - 4, WIDTH - _PAD, y - 4), fill=LIGHT)
+        draw.text((cols[0], y), "Reminders", font=mid, fill=BLACK)
+        y += 24
+        if not reminders:
+            draw.text((cols[0] + 15, y + 2), "No jobs with a reminder", font=small, fill=DARK)
+        for r in rows:
+            _bullet(draw, cols[0], y, {"overdue": r["days"] < 0})
+            when = _due_text(r)
+            ww = draw.textlength(when, font=small)
+            draw.text((WIDTH - _PAD - ww, y + 2), when, font=small, fill=BLACK)
+            draw.text((cols[0] + 15, y + 1), _fit(draw, r["name"], body, WIDTH - _PAD - ww - cols[0] - 30),
+                      font=body, fill=BLACK)
+            y += 18
+        if len(reminders) > 4:
+            draw.text((cols[0] + 15, y + 2), f"+{len(reminders) - 3} more", font=small, fill=DARK)
+
+    # ---- right: a column for each person (BR-SCR-04)
     col, y = 0, top
     hidden = 0
 
     def room_for(height: int) -> bool:
         nonlocal col, y
-        if y + height <= bottom:
+        if y + height <= jobs_bottom:
             return True
         if col == 0:
             col, y = 1, top
@@ -239,17 +280,18 @@ def _draw(day, now, title, battery, select):
         return False
 
     if not people:
-        draw.text((cols[0], y), "No one's jobs today" if anyone else "No jobs today", font=body, fill=DARK)
-    ends: list[int] = []
+        draw.text((cols[0], y), "No jobs today", font=body, fill=DARK)
     for i, section in enumerate(people):
         if i == 1 and len(people) == 2:
-            ends.append(y)
             col, y = 1, top  # two people: one column each
         if not room_for(24 + line_h):
             hidden += len(section["jobs"])
             continue
         draw.text((cols[col], y), f"{section['name']} ({section['count']})", font=mid, fill=BLACK)
         y += 25
+        if not section["jobs"]:
+            draw.text((cols[col], y), "Nothing today", font=body, fill=DARK)
+            y += line_h
         for job in section["jobs"]:
             if not room_for(line_h):
                 hidden += 1
@@ -257,28 +299,45 @@ def _draw(day, now, title, battery, select):
             job_row(job, cols[col], y, col_w, body, line_h)
             y += line_h
         y += 8
-    ends.append(y)
-
-    # ---- Anyone's jobs under the people, smaller, in two columns (BR-SCR-04)
-    if anyone:
-        y = max(ends) + 2 if people else top
-        if y + 24 + 18 <= bottom:
-            draw.line((cols[0], y - 4, WIDTH - _PAD, y - 4), fill=LIGHT)
-            draw.text((cols[0], y), f"{anyone['name']} ({anyone['count']})", font=mid, fill=BLACK)
-            y += 24
-            rows = (bottom - y) // 18
-            jobs = anyone["jobs"]
-            per_col = max(1, min(rows, -(-len(jobs) // 2)))
-            fits = jobs if len(jobs) <= 2 * per_col else jobs[: 2 * per_col - 1]
-            for n, job in enumerate(fits):
-                job_row(job, cols[n // per_col], y + (n % per_col) * 18, col_w, small, 18)
-            hidden += len(jobs) - len(fits)
-        else:
-            hidden += len(anyone["jobs"])
     if hidden:
-        draw.text((cols[1] + 15, bottom - 16), f"+{hidden} more", font=small, fill=DARK)
+        draw.text((cols[1] + 15, jobs_bottom - 16), f"+{hidden} more", font=small, fill=DARK)
 
-    # ---- left: events, to-dos, then Anyone's jobs (BR-SCR-05)
+    # ---- left, bottom: the next few days at a glance (BR-SCR-12)
+    left_w = _LEFT_W - 2 * _PAD
+    events_bottom = bottom
+    if upcoming:
+        y = bottom - 24 - 36 * len(upcoming[:3]) + 4
+        events_bottom = y - 8
+        draw.line((_PAD, y - 4, _LEFT_W - _PAD, y - 4), fill=LIGHT)
+        draw.text((_PAD, y), "Next few days", font=mid, fill=BLACK)
+        y += 24
+        for d in upcoming[:3]:
+            when = date.fromisoformat(d["date"])
+            w = d.get("weather") or {}
+            line1 = _short_date(when)
+            if w.get("high") is not None:
+                line1 += f"  {round(w['high'])}°"
+                if w.get("low") is not None:
+                    line1 += f"/{round(w['low'])}°"
+            if (w.get("rain_mm") or 0) >= 1:
+                line1 += f"  {round(w['rain_mm'])} mm rain"
+            draw.text((_PAD, y), _fit(draw, line1, body, left_w), font=body, fill=BLACK)
+            evs = d.get("events") or []
+            n = sum(1 for g in (d.get("jobs") or {}).get("groups") or [] if g["person"]
+                    for r in g["rooms"] for j in r["jobs"])
+            bits = []
+            if evs:
+                first = evs[0]
+                start = "" if first.get("all_day") or not first.get("start") else \
+                    _clock(datetime.fromisoformat(first["start"])) + " "
+                bits.append(start + first["title"] + (f" +{len(evs) - 1}" if len(evs) > 1 else ""))
+            else:
+                bits.append("No events")
+            bits.append(f"{n} job{'s' if n != 1 else ''}")
+            draw.text((_PAD + 10, y + 18), _fit(draw, " · ".join(bits), small, left_w - 10), font=small, fill=BLACK)
+            y += 36
+
+    # ---- left: the day's events and to-dos (BR-SCR-05)
     y = top
     draw.text((_PAD, y), "Events", font=mid, fill=BLACK)
     y += 24
@@ -286,7 +345,11 @@ def _draw(day, now, title, battery, select):
     if not events:
         draw.text((_PAD, y), "Nothing on", font=body, fill=DARK)
         y += line_h
-    for ev in events[:6]:
+    for n_ev, ev in enumerate(events):
+        if y + 2 * line_h > events_bottom and n_ev < len(events) - 1:
+            draw.text((_PAD, y), f"+{len(events) - n_ev} more", font=small, fill=DARK)
+            y += line_h
+            break
         if ev.get("all_day"):
             when, past = "All day", False
         else:
@@ -299,11 +362,14 @@ def _draw(day, now, title, battery, select):
         draw.text((_PAD + 62, y - 2), title_text, font=body, fill=LIGHT if past else BLACK)
         y += line_h
     todos = day.get("todos") or []
-    if todos:
+    if todos and y + 24 + line_h <= events_bottom:
         y += 6
         draw.text((_PAD, y), "To-dos", font=mid, fill=BLACK)
         y += 24
-        for t in todos[:4]:
+        for n_td, t in enumerate(todos):
+            if y + 2 * line_h > events_bottom and n_td < len(todos) - 1:
+                draw.text((_PAD, y), f"+{len(todos) - n_td} more", font=small, fill=DARK)
+                break
             draw.text((_PAD, y), "late" if t.get("overdue") else "", font=small, fill=BLACK)
             draw.text((_PAD + 36, y - 2), _fit(draw, t["title"], body, _LEFT_W - 36 - _PAD), font=body, fill=BLACK)
             y += line_h

@@ -30,6 +30,7 @@ from .helpers import get_planner
 SCREEN_KEY = "screen_key"
 SCREEN_PATH = "/api/clayr/screen/{key}.png"
 MAX_DAY = 6
+UPCOMING = 3  # days at a glance after the one shown (BR-SCR-12)
 
 
 def new_key() -> str:
@@ -49,9 +50,9 @@ def screen_url(hass: HomeAssistant, entry: ConfigEntry) -> str:
         return path
 
 
-def fingerprint(day: dict[str, Any]) -> str:
-    """BR-SCR-08: changes whenever what the picture shows of the day changes."""
-    return hashlib.sha256(json.dumps(day, sort_keys=True, default=str).encode()).hexdigest()[:12]
+def fingerprint(data: dict[str, Any]) -> str:
+    """BR-SCR-08: changes whenever what today's picture shows changes."""
+    return hashlib.sha256(json.dumps(data, sort_keys=True, default=str).encode()).hexdigest()[:12]
 
 
 class ScreenView(HomeAssistantView):
@@ -85,13 +86,28 @@ class ScreenView(HomeAssistantView):
         if not 0 <= offset <= MAX_DAY:
             return web.Response(status=400, text="day must be 0 to 6")
         now = dt_util.now()
-        days = await planner.async_days(now.date() + timedelta(days=offset), 1)
-        image = await hass.async_add_executor_job(_png, days[0], now, battery_pct, select)
+        data = await screen_data(planner, offset)
+        image = await hass.async_add_executor_job(_png, data, now, battery_pct, select)
         return web.Response(body=image, content_type="image/png", headers={"Cache-Control": "no-store"})
 
 
-def _png(day: dict[str, Any], now, battery: int | None, select: int | None) -> bytes:
-    return render.png(render.render_day(day, now=now, battery=battery, select=select))
+async def screen_data(planner, offset: int = 0) -> dict[str, Any]:
+    """The day the picture shows, the next 3 days after it (BR-SCR-12) and the reminders
+    (BR-SCR-11, None when setup has no reminder label)."""
+    start = dt_util.now().date() + timedelta(days=offset)
+    days = await planner.async_days(start, min(1 + UPCOMING, MAX_DAY + 1 - offset))
+    return {"day": days[0], "upcoming": days[1:], "reminders": planner.reminders_or_none()}
+
+
+def screen_data_now(planner) -> dict[str, Any]:
+    """The same for today, from what's in memory (for sensor.clayr_screen)."""
+    days = planner.days(None, 1 + UPCOMING)
+    return {"day": days[0], "upcoming": days[1:], "reminders": planner.reminders_or_none()}
+
+
+def _png(data: dict[str, Any], now, battery: int | None, select: int | None) -> bytes:
+    return render.png(render.render_day(data["day"], now=now, upcoming=data["upcoming"],
+                                        reminders=data["reminders"], battery=battery, select=select))
 
 
 def async_setup_screen(hass: HomeAssistant) -> None:

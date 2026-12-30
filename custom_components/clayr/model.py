@@ -101,6 +101,7 @@ def job_from_state(entity_id: str, state: str, attrs: dict[str, Any]) -> dict[st
         "action": attrs.get("action") or None,
         "object": attrs.get("object") or None,
         "routine": bool(attrs.get("routine")),
+        "labels": [str(x) for x in (attrs.get("labels") or [])],
         "session": attrs.get("session") or None,
         "raised": attrs.get("raised"),
         "stage_name": attrs.get("stage_name"),
@@ -423,6 +424,30 @@ def build_days(
             },
         })
     return days
+
+
+def reminders(jobs: list[dict[str, Any]], label: str | None, today: date) -> list[dict[str, Any]]:
+    """BR-SCR-11: jobs with the chosen reminder label and a due date, soonest first.
+
+    A done once-off job is left out.
+    """
+    if not label:
+        return []
+    out = []
+    for job in jobs:
+        if label not in job.get("labels", []) or not job["next_due"]:
+            continue
+        if job["kind"] == "once" and job["status"] == DONE:
+            continue
+        out.append({
+            "id": job["id"],
+            "name": job["name"],
+            "person": job["person"],
+            "next_due": job["next_due"].isoformat(),
+            "days": (job["next_due"] - today).days,
+            "overdue": job["overdue"],
+        })
+    return sorted(out, key=lambda r: (r["next_due"], r["name"].casefold()))
 
 
 def _covered(hour: dict[str, Any], forecast: list[dict[str, Any]]) -> bool:

@@ -13,7 +13,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from . import model
 from .const import DOMAIN
 from .helpers import add_listener
-from .screen import fingerprint
+from .screen import fingerprint, screen_data_now
 
 
 async def async_setup_entry(hass, entry, async_add_entities: AddConfigEntryEntitiesCallback) -> None:
@@ -75,10 +75,14 @@ class ScreenSensor(TodaySensor):
     def __init__(self, entry) -> None:
         super().__init__(entry)
         self._attr_unique_id = f"{entry.entry_id}_screen"
+        self._code: str | None = None
+
+    def _refresh(self) -> None:
+        self._code = fingerprint(screen_data_now(self._entry.runtime_data))
 
     @property
     def native_value(self) -> str | None:
-        return fingerprint(self._day) if self._day else None
+        return self._code
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:

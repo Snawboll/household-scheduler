@@ -136,7 +136,7 @@ async def test_setup_from_the_ui(hass, fakes):  # BR-SET-01
     assert result["type"] is FlowResultType.FORM
     result = await hass.config_entries.flow.async_configure(result["flow_id"], OPTIONS)
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["options"] == OPTIONS
+    assert result["options"] == {**OPTIONS, "reminder_label": None}
     await hass.async_block_till_done()
     # Only once.
     again = await hass.config_entries.flow.async_init(DOMAIN, context={"source": "user"})
@@ -374,3 +374,26 @@ async def test_screen_sensor_changes_with_the_day(hass, fakes, freezer):  # BR-S
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
     assert hass.states.get("sensor.clayr_screen").state != before
+
+
+async def test_reminders_come_from_the_chosen_label(hass, fakes):  # BR-SCR-11 BR-SET-01
+    entry = await _setup(hass, {**OPTIONS, "reminder_label": "reminder"})
+    today = _today()
+    _jobs_sensor(hass, "gutters", "job", "soon", _job_attrs(
+        "Gutters", labels=["reminder"], every_days=90, next_due=(today + timedelta(days=20)).isoformat()))
+    _jobs_sensor(hass, "alarms", "job", "due", _job_attrs(
+        "Smoke alarms", labels=["reminder", "routine"], next_due=(today - timedelta(days=2)).isoformat()))
+    _jobs_sensor(hass, "oven", "job", "done", _job_attrs(
+        "Oven", kind="once", labels=["reminder"], next_due=today.isoformat()))
+    planner = entry.runtime_data
+    got = planner.reminders()
+    assert [(r["name"], r["days"]) for r in got] == [("Smoke alarms", -2), ("Gutters", 20)]
+    assert planner.reminders_or_none() == got
+    entry2 = await _setup_again(hass, entry, OPTIONS)
+    assert entry2.runtime_data.reminders_or_none() is None
+
+
+async def _setup_again(hass, entry, options):
+    hass.config_entries.async_update_entry(entry, options=options)
+    await hass.async_block_till_done()
+    return entry

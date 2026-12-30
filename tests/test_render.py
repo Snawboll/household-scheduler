@@ -65,19 +65,19 @@ def _two_people_day():
     day["jobs"]["groups"] = [
         {"name": "Alex", "person": "person.alex", "count": 3, "rooms": [{"room": "Kitchen", "jobs": [
             _job("Mop"), _job("Dust", overdue=True), _job("Bins", routine=True)]}]},
-        {"name": "Sam", "person": "person.sam", "count": 1, "rooms": [{"room": None, "jobs": [_job("Water plants")]}]},
-        {"name": "Anyone", "person": None, "count": 2, "rooms": [{"room": None, "jobs": [
-            _job("Towels", routine=True, overdue=True),
+        {"name": "Sam", "person": "person.sam", "count": 2, "rooms": [{"room": None, "jobs": [
+            _job("Water plants"),
             _job("Shopping", status="in_progress", stage_name="Put away", stage_number=3, stage_count=3)]}]},
+        {"name": "Anyone", "person": None, "count": 1, "rooms": [{"room": None, "jobs": [
+            _job("Towels", routine=True, overdue=True)]}]},
     ]
     return day
 
 
-def test_sections_put_routines_first_then_overdue():  # BR-SCR-04
-    people, anyone = render.screen_sections(_two_people_day())
-    assert [s["name"] for s in people] == ["Alex", "Sam"]
+def test_sections_put_routines_first_then_overdue_and_leave_out_anyone():  # BR-SCR-04
+    people = render.screen_sections(_two_people_day())
+    assert [s["name"] for s in people] == ["Alex", "Sam"]  # no Anyone
     assert [j["name"] for j in people[0]["jobs"]] == ["Bins", "Dust", "Mop"]
-    assert anyone["name"] == "Anyone" and [j["name"] for j in anyone["jobs"]] == ["Towels", "Shopping"]
 
 
 def test_jobs_show_by_person_and_overflow_says_how_many_more(monkeypatch):  # BR-SCR-04
@@ -91,10 +91,11 @@ def test_jobs_show_by_person_and_overflow_says_how_many_more(monkeypatch):  # BR
     monkeypatch.setattr(render.ImageDraw.ImageDraw, "text", spy)
     render.render_day(_two_people_day(), now=NOW)
     texts = [t for _, t in drawn]
-    assert "Alex (3)" in texts and "Sam (1)" in texts and "Anyone (2)" in texts
+    assert "Alex (3)" in texts and "Sam (2)" in texts
     assert "Shopping: Put away (3/3)" in texts
+    assert not any(t.startswith("Anyone") for t in texts) and "Towels" not in texts
     x_of = {t: xy[0] for xy, t in drawn}
-    assert x_of["Sam (1)"] > x_of["Alex (3)"]  # a column each
+    assert x_of["Sam (2)"] > x_of["Alex (3)"]  # a column each
     assert not any(t.endswith("more") for t in texts)
     drawn.clear()
     render.render_day(_day([_job(f"Job {i}") for i in range(60)]), now=NOW)
@@ -106,7 +107,7 @@ def test_jobs_show_by_person_and_overflow_says_how_many_more(monkeypatch):  # BR
 def test_highlight_and_the_jobs_it_moves_through():  # BR-SCR-09
     day = _two_people_day()
     order = [j["name"] for j in render.shown_jobs(day, now=NOW)]
-    assert order == ["Bins", "Dust", "Mop", "Water plants", "Towels", "Shopping"]
+    assert order == ["Bins", "Dust", "Mop", "Water plants", "Shopping"]
     plain = render.render_day(day, now=NOW)
     lit = render.render_day(day, now=NOW, select=1)
     assert plain.tobytes() != lit.tobytes()
@@ -144,3 +145,56 @@ def test_esphome_config_pages_days_and_follows_the_screen_sensor():  # BR-SCR-10
         assert f"number: {pin}" in text
     assert "model: 7.50inv2" in text and "type: BINARY" in text
     assert "!secret clayr_screen_url" in text  # the key stays in the owner's secrets
+
+
+def _spy(monkeypatch):
+    drawn = []
+    real = render.ImageDraw.ImageDraw.text
+
+    def spy(self, xy, text, *args, **kwargs):
+        drawn.append(text)
+        return real(self, xy, text, *args, **kwargs)
+
+    monkeypatch.setattr(render.ImageDraw.ImageDraw, "text", spy)
+    return drawn
+
+
+def test_reminders_list_jobs_with_when_they_are_due(monkeypatch):  # BR-SCR-11
+    drawn = _spy(monkeypatch)
+    reminders = [
+        {"name": "Smoke alarms", "next_due": "2030-03-01", "days": -3, "overdue": True},
+        {"name": "Gutters", "next_due": "2030-03-04", "days": 0, "overdue": False},
+        {"name": "Rego", "next_due": "2030-03-05", "days": 1, "overdue": False},
+        {"name": "Filter", "next_due": "2030-03-08", "days": 4, "overdue": False},
+    ]
+    render.render_day(_day(), now=NOW, reminders=reminders)
+    assert "Reminders" in drawn
+    assert "was due Fri 1 Mar" in drawn and "due today" in drawn and "due tomorrow" in drawn
+    assert "due Fri 8 Mar (in 4 days)" in drawn
+    drawn.clear()
+    render.render_day(_day(), now=NOW, reminders=reminders + [dict(reminders[3], name="Oven")])
+    assert "+2 more" in drawn and "Filter" not in drawn
+    drawn.clear()
+    render.render_day(_day(), now=NOW, reminders=[])
+    assert "No jobs with a reminder" in drawn
+    drawn.clear()
+    render.render_day(_day(), now=NOW)  # no reminder label chosen: no section
+    assert "Reminders" not in drawn
+
+
+def test_next_few_days_at_a_glance(monkeypatch):  # BR-SCR-12
+    drawn = _spy(monkeypatch)
+    upcoming = [
+        {"date": "2030-03-05", "weather": {"high": 27.4, "low": 15.2, "rain_mm": 3.2},
+         "events": [{"title": "Swimming", "all_day": False, "start": "2030-03-05T09:00:00+10:00"},
+                    {"title": "Dinner", "all_day": False, "start": "2030-03-05T18:00:00+10:00"}],
+         "jobs": {"groups": [{"person": "person.alex", "rooms": [{"jobs": [_job("Mop")]}]},
+                             {"person": None, "rooms": [{"jobs": [_job("Towels")]}]}]}},
+        {"date": "2030-03-06", "weather": {"high": 20, "low": None, "rain_mm": 0.2}, "events": [],
+         "jobs": {"groups": []}},
+    ]
+    render.render_day(_day(), now=NOW, upcoming=upcoming)
+    assert "Next few days" in drawn
+    assert "Tue 5 Mar  27°/15°  3 mm rain" in drawn
+    assert "9am Swimming +1 · 1 job" in drawn  # Anyone's jobs aren't counted
+    assert "Wed 6 Mar  20°" in drawn and "No events · 0 jobs" in drawn

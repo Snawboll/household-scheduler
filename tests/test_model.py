@@ -296,3 +296,22 @@ def test_parsing_helpers():  # BR-CAL-01
     assert model.parse_date("nonsense") is None
     when, whole = model.parse_moment(datetime(2026, 1, 10, 8, 0), TZ)
     assert whole is None and when.tzinfo is not None
+
+
+def test_reminders_pick_the_label_and_sort_by_due():  # BR-SCR-11
+    from datetime import date as _date
+
+    from custom_components.clayr import model as m
+
+    today = _date(2030, 3, 4)
+
+    def job(name, labels, due, kind="recurring", status="due"):
+        return m.job_from_state(f"sensor.{name.lower()}", status, {
+            "job_id": name, "friendly_name": name, "kind": kind, "labels": labels,
+            "next_due": due, "overdue": False})
+
+    jobs = [job("B", ["reminder"], "2030-03-10"), job("A", ["reminder"], "2030-03-06"),
+            job("C", ["routine"], "2030-03-05"), job("D", ["reminder"], None),
+            job("E", ["reminder"], "2030-03-04", kind="once", status="done")]
+    assert [(r["name"], r["days"]) for r in m.reminders(jobs, "reminder", today)] == [("A", 2), ("B", 6)]
+    assert m.reminders(jobs, None, today) == []
