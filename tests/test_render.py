@@ -128,11 +128,11 @@ def test_events_todos_and_titles(monkeypatch):  # BR-SCR-05
     assert "Swimming" in drawn and "9am" in drawn
     assert "Renew rego" in drawn and "late" in drawn
     assert "battery 80%" in drawn
-    assert "Partly cloudy · 24° / 12° · no rain" in drawn
+    assert "Partly cloudy · 24° / 12° · no rain · 2 jobs, 1 overdue" in drawn
     drawn.clear()
     render.render_day(_day([], today=False, events=[], date="2030-03-05"), now=NOW)
     assert "Tomorrow, Tuesday 5 March" in drawn
-    assert "Nothing on" in drawn and "No jobs today" in drawn
+    assert "Nothing on" in drawn and "No jobs" in drawn
 
 
 def test_esphome_config_pages_days_and_follows_the_screen_sensor():  # BR-SCR-10
@@ -182,19 +182,33 @@ def test_reminders_list_jobs_with_when_they_are_due(monkeypatch):  # BR-SCR-11
     assert "Reminders" not in drawn
 
 
-def test_next_few_days_at_a_glance(monkeypatch):  # BR-SCR-12
+def test_week_tiles_along_the_top(monkeypatch):  # BR-SCR-12
     drawn = _spy(monkeypatch)
-    upcoming = [
-        {"date": "2030-03-05", "weather": {"high": 27.4, "low": 15.2, "rain_mm": 3.2},
-         "events": [{"title": "Swimming", "all_day": False, "start": "2030-03-05T09:00:00+10:00"},
-                    {"title": "Dinner", "all_day": False, "start": "2030-03-05T18:00:00+10:00"}],
-         "jobs": {"groups": [{"person": "person.alex", "rooms": [{"jobs": [_job("Mop")]}]},
-                             {"person": None, "rooms": [{"jobs": [_job("Towels")]}]}]}},
-        {"date": "2030-03-06", "weather": {"high": 20, "low": None, "rain_mm": 0.2}, "events": [],
-         "jobs": {"groups": []}},
+    week = [_day()] + [
+        {"date": "2030-03-05", "weather": {"condition": "rainy", "high": 27.4},
+         "events": [{"title": "Swimming"}, {"title": "Dinner"}],
+         "jobs": {"groups": [{"name": "Alex", "person": "person.alex", "rooms": [{"jobs": [_job("Mop")]}]},
+                             {"name": "Anyone", "person": None, "rooms": [{"jobs": [_job("Towels")]}]}]}},
+        {"date": "2030-03-06", "weather": None, "events": [], "jobs": {"groups": []}},
     ]
-    render.render_day(_day(), now=NOW, upcoming=upcoming)
-    assert "Next few days" in drawn
-    assert "Tue 5 Mar  27°/15°  3 mm" in drawn
-    assert "9am Swimming +1 · 1 job" in drawn  # Anyone's jobs aren't counted
-    assert "Wed 6 Mar  20°" in drawn and "No events · 0 jobs" in drawn
+    plain = render.render_day(_day(), now=NOW, week=week)
+    assert "Today" in drawn and "Tue" in drawn and "Wed" in drawn
+    assert "27°" in drawn
+    assert "2 events · 1 job" in drawn  # Anyone's jobs aren't counted
+    assert "Nothing" in drawn
+    # The day shown is the dark tile: paging to tomorrow moves it.
+    later = dict(week[1], today=False, hourly=[], todos=[], summary={})
+    paged = render.render_day(later, now=NOW, week=week)
+    assert plain.crop((0, 0, 800, 70)).tobytes() != paged.crop((0, 0, 800, 70)).tobytes()
+    assert plain.getpixel((20, 10)) == 0  # today's tile is filled
+    assert paged.getpixel((20, 10)) == 255
+    assert "Tomorrow, Tuesday 5 March" in drawn
+
+
+def test_weather_icons_draw_something_for_each_condition():  # BR-SCR-12
+    from PIL import ImageDraw
+
+    for condition in ("sunny", "clear-night", "partlycloudy", "cloudy", "rainy", "snowy", "lightning", "fog"):
+        img = Image.new("L", (24, 22), 255)
+        render._weather_icon(ImageDraw.Draw(img), 0, 0, condition)
+        assert 0 in img.tobytes(), condition

@@ -20,7 +20,6 @@ WIDTH, HEIGHT = 800, 480
 # Drawing levels. DARK ends up black and LIGHT a dotted pattern (BR-SCR-02).
 BLACK, DARK, LIGHT, WHITE = 0, 85, 170, 255
 
-_HEADER_H = 92
 _FOOTER_H = 26
 _LEFT_W = 235
 _PAD = 14
@@ -173,14 +172,14 @@ def render_day(
     day: dict[str, Any],
     *,
     now: datetime,
-    upcoming: list[dict[str, Any]] | None = None,
+    week: list[dict[str, Any]] | None = None,
     reminders: list[dict[str, Any]] | None = None,
     title: str = "Clayr",
     battery: int | None = None,
     select: int | None = None,
 ) -> Image.Image:
     """The day as an 800x480 black-and-white image (BR-SCR-01)."""
-    return _draw(day, now, upcoming or [], reminders, title, battery, select)[0]
+    return _draw(day, now, week or [], reminders, title, battery, select)[0]
 
 
 def shown_jobs(day: dict[str, Any], *, now: datetime, reminders: list[dict[str, Any]] | None = None
@@ -205,11 +204,96 @@ def _due_text(r: dict[str, Any]) -> str:
     return f"due {_short_date(due)} (in {r['days']} days)"
 
 
-def _draw(day, now, upcoming, reminders, title, battery, select):
+def _people_jobs(day: dict[str, Any]) -> list[dict[str, Any]]:
+    return [j for g in (day.get("jobs") or {}).get("groups") or [] if g["person"]
+            for r in g["rooms"] for j in r["jobs"]]
+
+
+def _weather_icon(draw: ImageDraw.ImageDraw, x: int, y: int, condition: str | None,
+                  ink: int = BLACK, paper: int = WHITE) -> None:
+    """A 20x16 black-and-white drawing of the condition (BR-SCR-12)."""
+    c = condition or ""
+
+    def sun(cx, cy, r):
+        draw.ellipse((cx - r, cy - r, cx + r, cy + r), outline=ink, width=2)
+        for dx, dy in ((0, -1), (0, 1), (-1, 0), (1, 0), (-0.7, -0.7), (0.7, 0.7), (-0.7, 0.7), (0.7, -0.7)):
+            draw.line((cx + dx * (r + 2), cy + dy * (r + 2), cx + dx * (r + 4), cy + dy * (r + 4)), fill=ink)
+
+    def cloud(cx, cy):
+        for box in ((cx - 9, cy - 1, cx - 1, cy + 6), (cx - 5, cy - 6, cx + 4, cy + 3), (cx, cy - 2, cx + 9, cy + 6)):
+            draw.ellipse(box, outline=ink, fill=paper, width=1)
+        draw.rectangle((cx - 6, cy + 1, cx + 6, cy + 5), fill=paper)
+        draw.line((cx - 6, cy + 6, cx + 6, cy + 6), fill=ink)
+
+    if c == "sunny":
+        sun(x + 10, y + 8, 4)
+    elif c == "clear-night":
+        draw.ellipse((x + 4, y + 2, x + 16, y + 14), fill=ink)
+        draw.ellipse((x + 8, y, x + 19, y + 11), fill=paper)
+    elif c == "partlycloudy":
+        sun(x + 7, y + 6, 3)
+        cloud(x + 12, y + 9)
+    elif c in ("rainy", "pouring", "lightning-rainy", "snowy", "snowy-rainy", "hail"):
+        cloud(x + 10, y + 6)
+        for dx in (4, 9, 14):
+            if c.startswith("snowy"):
+                draw.point((x + dx, y + 15), fill=ink)
+            else:
+                draw.line((x + dx, y + 13, x + dx - 1, y + 16), fill=ink)
+    elif c in ("lightning",):
+        cloud(x + 10, y + 6)
+        draw.line((x + 10, y + 12, x + 8, y + 15, x + 12, y + 15, x + 10, y + 18), fill=ink)
+    elif c in ("fog", "windy", "windy-variant"):
+        for dy in (4, 8, 12):
+            draw.line((x + 2, y + dy, x + 18, y + dy), fill=ink)
+    elif c:
+        cloud(x + 10, y + 8)
+
+
+def _week_strip(draw, week: list[dict[str, Any]], shown: str, y0: int, height: int) -> None:
+    """BR-SCR-12: the 7 days as tiles across the top, as the card's week strip, with the day
+    shown white on black."""
+    small, mid = _font(13), _font(15)
+    n = max(len(week), 1)
+    gap = 4
+    tile_w = (WIDTH - 2 * 6 - gap * (n - 1)) / n
+    for i, d in enumerate(week):
+        x0 = int(6 + i * (tile_w + gap))
+        x1 = int(x0 + tile_w)
+        on = d["date"] == shown
+        ink, paper = (WHITE, BLACK) if on else (BLACK, WHITE)
+        if on:
+            draw.rectangle((x0, y0, x1, y0 + height), fill=BLACK)
+        else:
+            draw.rectangle((x0, y0, x1, y0 + height), outline=BLACK, width=1)
+        when = date.fromisoformat(d["date"])
+        draw.text((x0 + 6, y0 + 4), "Today" if d.get("today") else when.strftime("%a"), font=mid, fill=ink)
+        num = str(when.day)
+        draw.text((x1 - 6 - draw.textlength(num, font=mid), y0 + 4), num, font=mid, fill=ink)
+        w = d.get("weather") or {}
+        _weather_icon(draw, x0 + 6, y0 + 24, w.get("condition"), ink, paper)
+        if w.get("high") is not None:
+            draw.text((x0 + 30, y0 + 25), f"{round(w['high'])}°", font=mid, fill=ink)
+        jobs = _people_jobs(d)
+        late = sum(1 for j in jobs if j.get("overdue"))
+        marks = []
+        if d.get("events"):
+            ne = len(d["events"])
+            marks.append(f"{ne} event{'s' if ne != 1 else ''}")
+        if jobs:
+            marks.append(f"{len(jobs)} job{'s' if len(jobs) != 1 else ''}")
+        line = " · ".join(marks) or "Nothing"
+        draw.text((x0 + 6, y0 + 46), _fit(draw, line, small, int(tile_w) - 10), font=small, fill=ink)
+        if late:
+            sq = (x1 - 14, y0 + 28, x1 - 6, y0 + 36)
+            draw.rectangle(sq, fill=ink)
+
+
+def _draw(day, now, week, reminders, title, battery, select):
     img = Image.new("L", (WIDTH, HEIGHT), WHITE)
     draw = ImageDraw.Draw(img)
     draw.fontmode = "1"  # no anti-aliasing: the screen has no greys
-    big, mid, body, small = _font(28), _font(17), _font(16), _font(13)
+    mid24, mid, body, small = _font(24), _font(17), _font(16), _font(13)
     today = now.date()
     the_day = date.fromisoformat(day["date"])
     shown: list[dict[str, Any]] = []
@@ -227,18 +311,23 @@ def _draw(day, now, upcoming, reminders, title, battery, select):
         draw.text((x + 15, y + (1 if font is body else 2)), _fit(draw, _job_label(job), font, width - 17),
                   font=font, fill=fill)
 
-    # ---- header: the day, its weather and (on today) the whole day's temperatures
-    draw.text((_PAD, 10), _fit(draw, _day_title(the_day, today), big, 450), font=big, fill=BLACK)
-    draw.text((_PAD, 50), _fit(draw, _weather_line(day.get("weather")), mid, 450), font=mid, fill=BLACK)
+    # ---- top: the week as tiles (BR-SCR-12), then the day, its weather and its temperatures
+    strip_h = 64 if week else 0
+    if week:
+        _week_strip(draw, week, day["date"], 4, strip_h)
+    y0 = strip_h + 10 if week else 10
+    draw.text((_PAD, y0), _fit(draw, _day_title(the_day, today), mid24, 450), font=mid24, fill=BLACK)
     n_jobs = sum(len(p["jobs"]) for p in people)
     n_late = sum(1 for p in people for j in p["jobs"] if j.get("overdue"))
     counts = f"{n_jobs} jobs, {n_late} overdue" if n_jobs else "No jobs"
-    draw.text((_PAD, 72), counts, font=small, fill=DARK)
-    _graph(draw, day.get("hourly") or [], (480, 8, WIDTH - _PAD, _HEADER_H - 2),
+    line2 = f"{_weather_line(day.get('weather'))} · {counts}"
+    draw.text((_PAD, y0 + 30), _fit(draw, line2, body, 450), font=body, fill=BLACK)
+    header_bottom = y0 + 56
+    _graph(draw, day.get("hourly") or [], (480, y0 - 4, WIDTH - _PAD, header_bottom - 2),
            now if day.get("today") else None)
-    draw.line((0, _HEADER_H, WIDTH, _HEADER_H), fill=BLACK, width=2)
+    draw.line((0, header_bottom, WIDTH, header_bottom), fill=BLACK, width=2)
 
-    top, bottom = _HEADER_H + 10, HEIGHT - _FOOTER_H - 6
+    top, bottom = header_bottom + 8, HEIGHT - _FOOTER_H - 6
     line_h = 21
 
     # ---- right, bottom: jobs with reminders and when they're due (BR-SCR-11)
@@ -280,7 +369,7 @@ def _draw(day, now, upcoming, reminders, title, battery, select):
         return False
 
     if not people:
-        draw.text((cols[0], y), "No jobs today", font=body, fill=DARK)
+        draw.text((cols[0], y), "No jobs", font=body, fill=DARK)
     for i, section in enumerate(people):
         if i == 1 and len(people) == 2:
             col, y = 1, top  # two people: one column each
@@ -302,40 +391,7 @@ def _draw(day, now, upcoming, reminders, title, battery, select):
     if hidden:
         draw.text((cols[1] + 15, jobs_bottom - 16), f"+{hidden} more", font=small, fill=DARK)
 
-    # ---- left, bottom: the next few days at a glance (BR-SCR-12)
-    left_w = _LEFT_W - 2 * _PAD
     events_bottom = bottom
-    if upcoming:
-        y = bottom - 24 - 36 * len(upcoming[:3]) + 4
-        events_bottom = y - 8
-        draw.line((_PAD, y - 4, _LEFT_W - _PAD, y - 4), fill=LIGHT)
-        draw.text((_PAD, y), "Next few days", font=mid, fill=BLACK)
-        y += 24
-        for d in upcoming[:3]:
-            when = date.fromisoformat(d["date"])
-            w = d.get("weather") or {}
-            line1 = _short_date(when)
-            if w.get("high") is not None:
-                line1 += f"  {round(w['high'])}°"
-                if w.get("low") is not None:
-                    line1 += f"/{round(w['low'])}°"
-            if (w.get("rain_mm") or 0) >= 1:
-                line1 += f"  {round(w['rain_mm'])} mm"
-            draw.text((_PAD, y), _fit(draw, line1, body, left_w), font=body, fill=BLACK)
-            evs = d.get("events") or []
-            n = sum(1 for g in (d.get("jobs") or {}).get("groups") or [] if g["person"]
-                    for r in g["rooms"] for j in r["jobs"])
-            bits = []
-            if evs:
-                first = evs[0]
-                start = "" if first.get("all_day") or not first.get("start") else \
-                    _clock(datetime.fromisoformat(first["start"])) + " "
-                bits.append(start + first["title"] + (f" +{len(evs) - 1}" if len(evs) > 1 else ""))
-            else:
-                bits.append("No events")
-            bits.append(f"{n} job{'s' if n != 1 else ''}")
-            draw.text((_PAD + 10, y + 18), _fit(draw, " · ".join(bits), small, left_w - 10), font=small, fill=BLACK)
-            y += 36
 
     # ---- left: the day's events and to-dos (BR-SCR-05)
     y = top
@@ -373,7 +429,7 @@ def _draw(day, now, upcoming, reminders, title, battery, select):
             draw.text((_PAD, y), "late" if t.get("overdue") else "", font=small, fill=BLACK)
             draw.text((_PAD + 36, y - 2), _fit(draw, t["title"], body, _LEFT_W - 36 - _PAD), font=body, fill=BLACK)
             y += line_h
-    draw.line((_LEFT_W, _HEADER_H + 8, _LEFT_W, bottom), fill=LIGHT, width=1)
+    draw.line((_LEFT_W, top - 2, _LEFT_W, bottom), fill=LIGHT, width=1)
 
     # ---- footer
     draw.line((0, HEIGHT - _FOOTER_H, WIDTH, HEIGHT - _FOOTER_H), fill=LIGHT)

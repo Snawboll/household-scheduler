@@ -8,7 +8,6 @@ Assistant Cloud.
 
 from __future__ import annotations
 
-from datetime import timedelta
 import hashlib
 import hmac
 from ipaddress import ip_address
@@ -30,7 +29,6 @@ from .helpers import get_planner
 SCREEN_KEY = "screen_key"
 SCREEN_PATH = "/api/clayr/screen/{key}.png"
 MAX_DAY = 6
-UPCOMING = 3  # days at a glance after the one shown (BR-SCR-12)
 
 
 def new_key() -> str:
@@ -92,21 +90,20 @@ class ScreenView(HomeAssistantView):
 
 
 async def screen_data(planner, offset: int = 0) -> dict[str, Any]:
-    """The day the picture shows, the next 3 days after it (BR-SCR-12) and the reminders
-    (BR-SCR-11, None when setup has no reminder label)."""
-    start = dt_util.now().date() + timedelta(days=offset)
-    days = await planner.async_days(start, min(1 + UPCOMING, MAX_DAY + 1 - offset))
-    return {"day": days[0], "upcoming": days[1:], "reminders": planner.reminders_or_none()}
+    """The day the picture shows, the week for the tiles along the top (BR-SCR-12) and the
+    reminders (BR-SCR-11, None when setup has no reminder label)."""
+    week = await planner.async_days(None, MAX_DAY + 1)
+    return {"day": week[offset], "week": week, "reminders": planner.reminders_or_none()}
 
 
 def screen_data_now(planner) -> dict[str, Any]:
     """The same for today, from what's in memory (for sensor.clayr_screen)."""
-    days = planner.days(None, 1 + UPCOMING)
-    return {"day": days[0], "upcoming": days[1:], "reminders": planner.reminders_or_none()}
+    week = planner.days(None, MAX_DAY + 1)
+    return {"day": week[0], "week": week, "reminders": planner.reminders_or_none()}
 
 
 def _png(data: dict[str, Any], now, battery: int | None, select: int | None) -> bytes:
-    return render.png(render.render_day(data["day"], now=now, upcoming=data["upcoming"],
+    return render.png(render.render_day(data["day"], now=now, week=data["week"],
                                         reminders=data["reminders"], battery=battery, select=select))
 
 
