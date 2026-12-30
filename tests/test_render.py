@@ -195,6 +195,6 @@ def test_next_few_days_at_a_glance(monkeypatch):  # BR-SCR-12
     ]
     render.render_day(_day(), now=NOW, upcoming=upcoming)
     assert "Next few days" in drawn
-    assert "Tue 5 Mar  27°/15°  3 mm rain" in drawn
+    assert "Tue 5 Mar  27°/15°  3 mm" in drawn
     assert "9am Swimming +1 · 1 job" in drawn  # Anyone's jobs aren't counted
     assert "Wed 6 Mar  20°" in drawn and "No events · 0 jobs" in drawn

@@ -320,7 +320,7 @@ def _draw(day, now, upcoming, reminders, title, battery, select):
                 if w.get("low") is not None:
                     line1 += f"/{round(w['low'])}°"
             if (w.get("rain_mm") or 0) >= 1:
-                line1 += f"  {round(w['rain_mm'])} mm rain"
+                line1 += f"  {round(w['rain_mm'])} mm"
             draw.text((_PAD, y), _fit(draw, line1, body, left_w), font=body, fill=BLACK)
             evs = d.get("events") or []
             n = sum(1 for g in (d.get("jobs") or {}).get("groups") or [] if g["person"]
