@@ -19,7 +19,7 @@
  * `customElements.get("clayr-card").logic` for tests/e2e/logic.js.
  */
 
-const VERSION = "0.4.9";
+const VERSION = "0.4.10";
 const DOMAIN = "clayr";
 const FILTER_KEY = "clayr-card:filter"; // BR-UI-05: per browser
 const HEADS_UP_MAX = 5; // BR-UI-04
@@ -213,7 +213,7 @@ const HOUR = 3600000;
 const hourlyGraph = (hours, dayIso, w = 320, h = 110) => {
   const pts = (hours || []).filter((x) => x.temp != null).map((x) => ({ ...x, ms: new Date(x.time).getTime() }));
   if (pts.length < 2) return null;
-  const top = 16, base = h - 18, left = 4, right = w - 4;
+  const top = 16, base = h - 18, left = 14, right = w - 10; // room for the first and last labels
   const day0 = localDate(dayIso).getTime();
   const span = 24 * HOUR;
   const x = (ms) => left + Math.min(1, Math.max(0, (ms - day0) / span)) * (right - left);
