@@ -123,3 +123,9 @@ def _png(data: dict[str, Any], now, battery: int | None, select: int | None) -> 
 
 def async_setup_screen(hass: HomeAssistant) -> None:
     hass.http.register_view(ScreenView())
+
+
+def screen_jobs(planner, data: dict[str, Any]) -> list[dict[str, Any]]:
+    """BR-SCR-09: today's picture's jobs, in highlight order."""
+    return render.shown_jobs(data["day"], now=dt_util.now(), week=data["week"], reminders=data["reminders"],
+                             now_info=data["now"])

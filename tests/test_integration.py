@@ -454,3 +454,30 @@ async def test_screen_reads_energy_and_the_car(hass, fakes):  # BR-SCR-15
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=2))
     await hass.async_block_till_done()
     assert hass.states.get("sensor.clayr_screen").state != before
+
+
+async def test_screen_done_marks_the_highlighted_job_done(hass, fakes):  # BR-SCR-17 BR-SCR-09 BR-READ-01
+    calls = []
+
+    async def _record(call):
+        calls.append((call.service, dict(call.data)))
+
+    for service in ("complete_job", "complete_stage"):
+        hass.services.async_register("household_management", service, _record)
+    await _setup(hass)
+    screen = hass.states.get("sensor.clayr_screen")
+    assert screen.attributes["jobs"] == 1  # Alex's Mop; Anyone's jobs aren't on the screen
+    code = screen.state
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(DOMAIN, "screen_done", {"select": 0, "shown": "stale"}, blocking=True)
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(DOMAIN, "screen_done", {"select": 5, "shown": code}, blocking=True)
+    assert calls == []
+    await hass.services.async_call(DOMAIN, "screen_done", {"select": 0, "shown": code}, blocking=True)
+    assert calls == [("complete_job", {"job": "mop"})]
+    # A staged job ticks its current stage, as the card's tick does.
+    _jobs_sensor(hass, "mop", "job", "in_progress", _job_attrs(
+        "Mop", owner="person.alex", stage_name="Rinse", stage_number=1, stage_count=2))
+    await hass.async_block_till_done()
+    await hass.services.async_call(DOMAIN, "screen_done", {"select": "0"}, blocking=True)
+    assert calls[-1] == ("complete_stage", {"job": "mop"})

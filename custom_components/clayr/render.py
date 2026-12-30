@@ -235,10 +235,17 @@ def render_day(
     return _draw(day, now, week or [], reminders, now_info or {}, title, battery, select)[0]
 
 
-def shown_jobs(day: dict[str, Any], *, now: datetime, reminders: list[dict[str, Any]] | None = None
-               ) -> list[dict[str, Any]]:
-    """BR-SCR-09: the jobs the picture shows, in the order the highlight moves through them."""
-    return _draw(day, now, [], reminders, {}, "Clayr", None, None)[1]
+def shown_jobs(
+    day: dict[str, Any],
+    *,
+    now: datetime,
+    week: list[dict[str, Any]] | None = None,
+    reminders: list[dict[str, Any]] | None = None,
+    now_info: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    """BR-SCR-09: the jobs the picture shows, in the order the highlight moves through them.
+    Give it what the picture was drawn from, since the other sections decide how many fit."""
+    return _draw(day, now, week or [], reminders, now_info or {}, "Clayr", None, None)[1]
 
 
 def _short_date(day: date) -> str:

@@ -21,9 +21,9 @@ messages. Tests use `person.alex` and `person.sam` and made-up jobs.
 - It reads other integrations through their entities, attributes and read-only actions
   (`calendar.get_events`, `todo.get_items`, `weather.get_forecasts`). Never import another
   integration's code, and never call an action that changes anything from the integration (BR-READ-01).
-- The card's Done and Snooze buttons are the one exception, and they call Household Management's own
-  actions (`complete_job`, `complete_stage`, `snooze_job`). Anything new that changes something needs its
-  own requirement and the owner's OK.
+- The card's Done and Snooze buttons and `clayr.screen_done` (the e-paper screen's green button) are the
+  exceptions, and they call Household Management's own actions (`complete_job`, `complete_stage`,
+  `snooze_job`). Anything new that changes something needs its own requirement and the owner's OK.
 - The Jobs card is used only through its versioned card API (`docs/JOBS_CARD_API.md`): the
   `household-job-tile` element, `openJob` and the `household-job-action` event, at API version 1. Never
   reach into its internals (private methods, styles, its websocket data). Without the API, or at another
@@ -41,7 +41,7 @@ messages. Tests use `person.alex` and `person.sam` and made-up jobs.
 | `render.py` | The e-paper screen's picture of a day (Pillow, no HA imports). `tests/test_render.py`. |
 | `screen.py` | Serves that picture at `/api/clayr/screen/<key>.png` (local network only) and the screen key. |
 | `esphome/clayr-screen.yaml` | ESPHome config for the reTerminal E1001 that shows the picture. |
-| `services.py` | `clayr.get_day`. `websocket.py` the card's `clayr/subscribe`. `sensor.py` `sensor.clayr_today`. |
+| `services.py` | `clayr.get_day`, and `clayr.screen_done` for the screen's green button. `websocket.py` the card's `clayr/subscribe`. `sensor.py` `sensor.clayr_today`. |
 | `config_flow.py` | Setup and Configure: one page, everything kept in the entry's options. |
 | `frontend.py` | Serves the card and keeps one dashboard resource for it, with the version in the URL. |
 | `www/clayr-card.js` | The card: one web component, no build step. Its rules are pure functions near the top, exposed as `customElements.get("clayr-card").logic`. |

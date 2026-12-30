@@ -135,7 +135,7 @@ def test_events_todos_and_titles(monkeypatch):  # BR-SCR-05
     assert "Nothing on" in drawn and "No jobs" in drawn
 
 
-def test_esphome_config_pages_days_and_follows_the_screen_sensor():  # BR-SCR-10
+def test_esphome_config_pages_days_and_follows_the_screen_sensor():  # BR-SCR-10 BR-SCR-17
     from pathlib import Path
 
     text = (Path(__file__).parent.parent / "esphome" / "clayr-screen.yaml").read_text()
@@ -145,6 +145,8 @@ def test_esphome_config_pages_days_and_follows_the_screen_sensor():  # BR-SCR-10
         assert f"number: {pin}" in text
     assert "model: 7.50inv2" in text and "type: BINARY" in text
     assert "!secret clayr_screen_url" in text  # the key stays in the owner's secrets
+    assert "action: clayr.screen_done" in text and "attribute: jobs" in text
+    assert '"&select="' in text and "max_length: 600ms" in text and "min_length: 800ms" in text
 
 
 def _spy(monkeypatch):
