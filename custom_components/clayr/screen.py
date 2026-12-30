@@ -91,15 +91,15 @@ class ScreenView(HomeAssistantView):
 
 async def screen_data(planner, offset: int = 0) -> dict[str, Any]:
     """The day the picture shows, the week for the tiles along the top (BR-SCR-12) and the
-    reminders (BR-SCR-11, None when setup has no reminder label)."""
+    reminders (BR-SCR-11)."""
     week = await planner.async_days(None, MAX_DAY + 1)
-    return {"day": week[offset], "week": week, "reminders": planner.reminders_or_none()}
+    return {"day": week[offset], "week": week, "reminders": planner.reminders()}
 
 
 def screen_data_now(planner) -> dict[str, Any]:
     """The same for today, from what's in memory (for sensor.clayr_screen)."""
     week = planner.days(None, MAX_DAY + 1)
-    return {"day": week[0], "week": week, "reminders": planner.reminders_or_none()}
+    return {"day": week[0], "week": week, "reminders": planner.reminders()}
 
 
 def _png(data: dict[str, Any], now, battery: int | None, select: int | None) -> bytes:

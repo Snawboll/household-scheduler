@@ -343,9 +343,9 @@ def _draw(day, now, week, reminders, title, battery, select):
         draw.text((cols[0], y), "Reminders", font=mid, fill=BLACK)
         y += 24
         if not reminders:
-            draw.text((cols[0] + 15, y + 2), "No jobs with a reminder", font=small, fill=DARK)
+            draw.text((cols[0] + 15, y + 2), "No reminders coming up", font=small, fill=DARK)
         for r in rows:
-            _bullet(draw, cols[0], y, {"overdue": r["days"] < 0})
+            _bullet(draw, cols[0], y, {"overdue": r["overdue"]})
             when = _due_text(r)
             ww = draw.textlength(when, font=small)
             draw.text((WIDTH - _PAD - ww, y + 2), when, font=small, fill=BLACK)

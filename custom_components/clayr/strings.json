@@ -8,8 +8,7 @@
           "calendars": "Calendars",
           "todo_lists": "To-do lists (items with a due date show on that day)",
           "weather": "Weather forecast",
-          "people": "People (in the order their jobs show)",
-          "reminder_label": "Reminder label (jobs with it are listed on the screen with their due date)"
+          "people": "People (in the order their jobs show)"
         }
       }
     },
@@ -27,8 +26,7 @@
           "todo_lists": "To-do lists (items with a due date show on that day)",
           "weather": "Weather forecast",
           "people": "People (in the order their jobs show)",
-          "new_screen_key": "Make a new screen key (the old address stops working)",
-          "reminder_label": "Reminder label (jobs with it are listed on the screen with their due date)"
+          "new_screen_key": "Make a new screen key (the old address stops working)"
         }
       }
     }

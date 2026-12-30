@@ -298,20 +298,25 @@ def test_parsing_helpers():  # BR-CAL-01
     assert whole is None and when.tzinfo is not None
 
 
-def test_reminders_pick_the_label_and_sort_by_due():  # BR-SCR-11
+def test_reminders_start_their_lead_time_ahead_and_stop_when_done():  # BR-SCR-11
     from datetime import date as _date
 
     from custom_components.clayr import model as m
 
     today = _date(2030, 3, 4)
 
-    def job(name, labels, due, kind="recurring", status="due"):
+    def job(name, lead, due, status="soon", overdue=False):
         return m.job_from_state(f"sensor.{name.lower()}", status, {
-            "job_id": name, "friendly_name": name, "kind": kind, "labels": labels,
-            "next_due": due, "overdue": False})
+            "job_id": name, "friendly_name": name, "kind": "recurring", "lead_days": lead,
+            "next_due": due, "overdue": overdue})
 
-    jobs = [job("B", ["reminder"], "2030-03-10"), job("A", ["reminder"], "2030-03-06"),
-            job("C", ["routine"], "2030-03-05"), job("D", ["reminder"], None),
-            job("E", ["reminder"], "2030-03-04", kind="once", status="done")]
-    assert [(r["name"], r["days"]) for r in m.reminders(jobs, "reminder", today)] == [("A", 2), ("B", 6)]
-    assert m.reminders(jobs, None, today) == []
+    jobs = [
+        job("Insurance", 30, "2030-03-30"),          # 26 days away, 30 ahead: reminded
+        job("Rego", 30, "2030-04-10"),               # 37 days away: not yet
+        job("Gutters", 7, "2030-03-01", status="due", overdue=True),  # late: still reminded
+        job("Filter", 7, "2030-03-05", status="done"),  # done: no reminder
+        job("Mop", None, "2030-03-05"),              # no remind-ahead time
+        job("Oven", 0, "2030-03-04"),                # zero means none
+    ]
+    got = m.reminders(jobs, today)
+    assert [(r["name"], r["days"], r["overdue"]) for r in got] == [("Gutters", -3, True), ("Insurance", 26, False)]

@@ -16,7 +16,6 @@ import voluptuous as vol
 from .const import (
     CONF_CALENDARS,
     CONF_PEOPLE,
-    CONF_REMINDER_LABEL,
     CONF_TODO_LISTS,
     CONF_WEATHER,
     DOMAIN,
@@ -30,7 +29,6 @@ NEW_SCREEN_KEY = "new_screen_key"
 def _schema(current: dict[str, Any]) -> vol.Schema:
     """BR-SET-01: the calendars, to-do lists, forecast and people."""
     weather = current.get(CONF_WEATHER)
-    label = current.get(CONF_REMINDER_LABEL)
     return vol.Schema({
         vol.Optional(CONF_CALENDARS, default=current.get(CONF_CALENDARS, [])): selector.EntitySelector(
             selector.EntitySelectorConfig(domain="calendar", multiple=True)
@@ -44,9 +42,6 @@ def _schema(current: dict[str, Any]) -> vol.Schema:
         vol.Optional(CONF_PEOPLE, default=current.get(CONF_PEOPLE, [])): selector.EntitySelector(
             selector.EntitySelectorConfig(domain="person", multiple=True)
         ),
-        (vol.Optional(CONF_REMINDER_LABEL, default=label) if label else vol.Optional(CONF_REMINDER_LABEL)): (
-            selector.LabelSelector()
-        ),
     })
 
 
@@ -56,7 +51,6 @@ def _clean(user_input: dict[str, Any]) -> dict[str, Any]:
         CONF_TODO_LISTS: list(user_input.get(CONF_TODO_LISTS) or []),
         CONF_WEATHER: user_input.get(CONF_WEATHER) or None,
         CONF_PEOPLE: list(user_input.get(CONF_PEOPLE) or []),
-        CONF_REMINDER_LABEL: user_input.get(CONF_REMINDER_LABEL) or None,
     }
 
 

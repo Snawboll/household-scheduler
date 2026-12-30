@@ -176,10 +176,7 @@ def test_reminders_list_jobs_with_when_they_are_due(monkeypatch):  # BR-SCR-11
     assert "+2 more" in drawn and "Filter" not in drawn
     drawn.clear()
     render.render_day(_day(), now=NOW, reminders=[])
-    assert "No jobs with a reminder" in drawn
-    drawn.clear()
-    render.render_day(_day(), now=NOW)  # no reminder label chosen: no section
-    assert "Reminders" not in drawn
+    assert "No reminders coming up" in drawn
 
 
 def test_week_tiles_along_the_top(monkeypatch):  # BR-SCR-12
