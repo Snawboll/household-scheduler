@@ -271,8 +271,9 @@ def test_energy_line(monkeypatch):  # BR-SCR-15
     assert render.energy_line({"solar_kw": -0.01}) == "Solar 0.0 kW"
     assert render.energy_line({}) == ""
     drawn = _spy(monkeypatch)
-    render.render_day(_day(), now=NOW, now_info={"energy": {"use_kw": 1.5}})
-    assert "Using 1.5 kW" in drawn
+    render.render_day(_day(), now=NOW, reminders=[], now_info={"energy": {"use_kw": 1.5, "battery_pct": 50}})
+    assert "Energy" in drawn and "Using 1.5 kW" in drawn and "Battery 50%" in drawn
+    assert drawn.index("Energy") < drawn.index("Reminders")  # drawn first, at the very bottom
     drawn.clear()
     render.render_day(dict(_day(), today=False, date="2030-03-05"), now=NOW, now_info={"energy": {"use_kw": 1.5}})
     assert "Using 1.5 kW" not in drawn  # only on today

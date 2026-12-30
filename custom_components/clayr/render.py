@@ -306,6 +306,10 @@ def _kw(value: float) -> str:
 
 def energy_line(e: dict[str, Any]) -> str:
     """BR-SCR-15: "Using 0.2 kW · Solar 3.6 kW · Battery 22% · Car charging 7.2 kW"."""
+    return " · ".join(energy_parts(e))
+
+
+def energy_parts(e: dict[str, Any]) -> list[str]:
     parts = []
     if e.get("use_kw") is not None:
         parts.append(f"Using {_kw(e['use_kw'])}")
@@ -319,7 +323,7 @@ def energy_line(e: dict[str, Any]) -> str:
         parts.append("Car plugged in, not charging")
     elif e.get("car_plugged") is False or e.get("car_charging") is False:
         parts.append("Car not plugged in")
-    return " · ".join(parts)
+    return parts
 
 
 def air_con_lines(ac: dict[str, Any]) -> tuple[str, list[tuple[dict[str, Any], str, str]], list[str]]:
@@ -391,25 +395,37 @@ def _draw(day, now, week, reminders, now_info, title, battery, select):
     line2 = " · ".join(t for t in (now_text, _weather_line(day.get("weather"))) if t)
     draw.text((_PAD, y0 + 30), _fit(draw, line2, body, 450), font=body, fill=BLACK)
     header_bottom = y0 + 56
-    power = energy_line(now_info.get("energy") or {}) if day.get("today") else ""
-    if power:
-        draw.text((_PAD, y0 + 52), _fit(draw, power, body, 455), font=body, fill=BLACK)
-        header_bottom = y0 + 78
     _graph(draw, day.get("hourly") or [], (480, y0 - 4, WIDTH - _PAD, header_bottom - 2),
            now if day.get("today") else None)
     draw.line((0, header_bottom, WIDTH, header_bottom), fill=BLACK, width=2)
 
     top, bottom = header_bottom + 8, HEIGHT - _FOOTER_H - 6
     line_h = 21
+    job_h, job_font = 18, _font(14)  # BR-SCR-04: jobs in a smaller size
 
-    # ---- right, bottom: jobs with reminders and when they're due (BR-SCR-11)
     col_w = (WIDTH - _LEFT_W - 3 * _PAD) // 2
     cols = [_LEFT_W + _PAD, _LEFT_W + 2 * _PAD + col_w]
     jobs_bottom = bottom
+
+    # ---- right, at the bottom: energy now (BR-SCR-15)
+    parts = energy_parts(now_info.get("energy") or {}) if day.get("today") else []
+    if parts:
+        rows_e = (len(parts) + 1) // 2
+        y = bottom - 24 - 20 * rows_e + 2
+        jobs_bottom = y - 8
+        draw.line((cols[0], y - 4, WIDTH - _PAD, y - 4), fill=LIGHT)
+        draw.text((cols[0], y), "Energy", font=mid, fill=BLACK)
+        y += 24
+        cell = (WIDTH - _PAD - cols[0]) // 2
+        for n_p, part in enumerate(parts):
+            draw.text((cols[0] + (n_p % 2) * cell, y + (n_p // 2) * 20), _fit(draw, part, body, cell - 8),
+                      font=body, fill=BLACK)
+
+    # ---- right, above that: jobs with reminders and when they're due (BR-SCR-11)
     if reminders is not None:
         rows = reminders[:4] if len(reminders) <= 4 else reminders[:3]
         height = 24 + 18 * max(1, len(rows) + (len(reminders) > 4))
-        y = bottom - height
+        y = jobs_bottom - height
         jobs_bottom = y - 8
         draw.line((cols[0], y - 4, WIDTH - _PAD, y - 4), fill=LIGHT)
         draw.text((cols[0], y), "Reminders", font=mid, fill=BLACK)
@@ -445,21 +461,21 @@ def _draw(day, now, week, reminders, now_info, title, battery, select):
     for i, section in enumerate(people):
         if i == 1 and len(people) == 2:
             col, y = 1, top  # two people: one column each
-        if not room_for(24 + line_h):
+        if not room_for(24 + job_h):
             hidden += len(section["jobs"])
             continue
         draw.text((cols[col], y), f"{section['name']} ({section['count']})", font=mid, fill=BLACK)
-        y += 25
+        y += 24
         if not section["jobs"]:
-            draw.text((cols[col], y), "Nothing today", font=body, fill=DARK)
-            y += line_h
+            draw.text((cols[col], y), "Nothing today", font=job_font, fill=DARK)
+            y += job_h
         for job in section["jobs"]:
-            if not room_for(line_h):
+            if not room_for(job_h):
                 hidden += 1
                 continue
-            job_row(job, cols[col], y, col_w, body, line_h)
-            y += line_h
-        y += 8
+            job_row(job, cols[col], y, col_w, job_font, job_h)
+            y += job_h
+        y += 6
     if hidden:
         draw.text((cols[1] + 15, jobs_bottom - 16), f"+{hidden} more", font=small, fill=DARK)
 
