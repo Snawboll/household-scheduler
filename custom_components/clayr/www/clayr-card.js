@@ -19,7 +19,7 @@
  * `customElements.get("clayr-card").logic` for tests/e2e/logic.js.
  */
 
-const VERSION = "0.4.10";
+const VERSION = "0.4.11";
 const DOMAIN = "clayr";
 const FILTER_KEY = "clayr-card:filter"; // BR-UI-05: per browser
 const HEADS_UP_MAX = 5; // BR-UI-04
@@ -361,7 +361,7 @@ const STYLE = `
   .wxgraph .base { stroke: var(--divider-color); stroke-width: 1; }
   /* Job tiles: the same look as the Household Management card's tiles (its BR-UI-11). */
   button { font: inherit; color: inherit; cursor: pointer; border: none; background: none; }
-  .strip { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin: 4px 0 12px; }
+  .strip { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); gap: 8px; margin: 4px 0 12px; }
   .rt { display: flex; align-items: center; gap: 6px; padding: 8px 8px 8px 12px; border-radius: 12px; background: var(--secondary-background-color);
     border-left: 4px solid var(--divider-color); min-width: 0; }
   .rt.due, .rt.in_progress { border-left-color: var(--warning-color, #f59e0b); }
