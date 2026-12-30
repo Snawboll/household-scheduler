@@ -47,6 +47,25 @@ reTerminal on USB power: put the address in your ESPHome secrets as `clayr_scree
 flash it, and add the device to Home Assistant. Its buttons page through the days, and it
 fetches a new picture when `sensor.clayr_screen` changes.
 
+On today the picture can also show the temperature now, energy (power used, solar, the home
+battery and a car charger) and a ducted air conditioner with zones. Pick the entities in
+Configure; the air con is a small YAML layout, for example:
+
+```yaml
+mode: input_select.ac_mode           # Heating / Cooling / Off
+unit: climate.ducted_unit            # on = running
+smart: input_boolean.ac_smart_control
+guard: input_boolean.ac_supply_air_guard
+pause: binary_sensor.price_spike
+zones:
+  - name: Lounge
+    damper: climate.lounge_zone      # anything but off = open
+    temperature: sensor.lounge_temperature
+    target: input_number.lounge_target
+    thermostat: input_boolean.lounge_thermostat
+    wants: input_boolean.lounge_wants_ac
+```
+
 ## Also
 
 - **Action `clayr.get_day`** returns a day or several (`date`, `days`) as response data, for scripts,

@@ -20,10 +20,10 @@ from homeassistant.util import dt as dt_util
 
 from . import model, sources
 from .const import (
+    CONF_AIR_CON,
     CONF_CALENDARS,
     CONF_CAR_CHARGING,
     CONF_CAR_PLUGGED,
-    CONF_CLIMATE,
     CONF_INDOOR,
     CONF_PEOPLE,
     CONF_TODO_LISTS,
@@ -72,8 +72,9 @@ class Planner:
         return self.options.get(CONF_WEATHER) or None
 
     @property
-    def climates(self) -> list[str]:
-        return list(self.options.get(CONF_CLIMATE) or [])
+    def air_con_layout(self) -> dict[str, Any] | None:
+        layout = self.options.get(CONF_AIR_CON)
+        return layout if isinstance(layout, dict) else None
 
     @property
     def indoor(self) -> str | None:
@@ -133,8 +134,11 @@ class Planner:
             self._schedule_refresh()
             return
         car = (self.options.get(CONF_CAR_PLUGGED), self.options.get(CONF_CAR_CHARGING))
-        if entity_id in self.climates or entity_id == self.indoor or (entity_id and entity_id in car):
-            self._schedule_rebuild()  # BR-SCR-13: the screen shows them
+        # BR-SCR-08: the screen shows these. Room temperatures aren't followed (they change
+        # every few minutes); they show whenever the picture is drawn.
+        watched = model.air_con_entities(self.air_con_layout, temperatures=False) | {self.indoor, *car}
+        if entity_id in watched:
+            self._schedule_rebuild()
             return
         if entity_id.startswith("person.") or (
             entity_id.startswith("sensor.") and sources.is_jobs_entity(self.hass, entity_id)
@@ -208,7 +212,7 @@ class Planner:
     def now(self) -> dict[str, Any]:
         """BR-SCR-13: temperatures and climate entities now."""
         energy = {key: self.options.get(key) for key in ENERGY_KEYS}
-        return sources.read_now(self.hass, self.weather, self.indoor, self.climates, energy)
+        return sources.read_now(self.hass, self.weather, self.indoor, self.air_con_layout, energy)
 
     @callback
     def people(self) -> list[dict[str, Any]]:

@@ -322,14 +322,41 @@ def energy_line(e: dict[str, Any]) -> str:
     return " · ".join(parts)
 
 
-def _climate_text(c: dict[str, Any]) -> str:
-    """BR-SCR-13: "Off", "Cool to 21° · fan high", "Auto"."""
-    text = c["mode"]
-    if c.get("on") and c.get("target") is not None:
-        text += f" to {c['target']:g}°"
-    if c.get("on") and c.get("fan"):
-        text += f" · fan {c['fan']}"
-    return text
+def air_con_lines(ac: dict[str, Any]) -> tuple[str, list[tuple[dict[str, Any], str, str]], list[str]]:
+    """BR-SCR-16: the status line; per zone its name and "26.7° · set 23°"; and the flags."""
+    if ac.get("mode") and ac["mode"].casefold() != "off":
+        if ac.get("running"):
+            status = f"{ac['mode']} · running"
+        elif ac.get("calling"):
+            status = f"{ac['mode']} · idle"
+        else:
+            status = f"{ac['mode']} · idle, no zone calling"
+    elif ac.get("mode"):
+        status = "Off"
+    else:
+        status = "Running" if ac.get("running") else "Idle" if ac.get("running") is False else ""
+    zones = []
+    for z in ac.get("zones") or []:
+        temps = []
+        if z.get("temperature") is not None:
+            temps.append(f"{z['temperature']:.1f}°")
+        if z.get("target") is not None:
+            temps.append(f"set {z['target']:g}°")
+        zones.append((z, z["name"], " · ".join(temps)))
+    zs = ac.get("zones") or []
+
+    def which(test) -> str:
+        names = [z["name"] for z in zs if test(z)]
+        return "all zones" if len(names) == len(zs) and len(zs) > 1 else ", ".join(names)
+
+    flags = []
+    if any(z.get("thermostat") is False for z in zs):
+        flags.append(f"Thermostat off: {which(lambda z: z.get('thermostat') is False)}")
+    if any(z.get("offline") for z in zs):
+        flags.append(f"Sensor offline: {which(lambda z: z.get('offline'))}")
+    flags += [label for key, label in (("pause", "Price spike pause"), ("smart_off", "Smart control off"),
+                                       ("guard", "Supply guard on")) if ac.get(key)]
+    return status, zones, flags
 
 
 def _draw(day, now, week, reminders, now_info, title, battery, select):
@@ -436,26 +463,33 @@ def _draw(day, now, week, reminders, now_info, title, battery, select):
     if hidden:
         draw.text((cols[1] + 15, jobs_bottom - 16), f"+{hidden} more", font=small, fill=DARK)
 
-    # ---- left, bottom: the air conditioners (BR-SCR-13)
+    # ---- left, bottom: the air con (BR-SCR-16)
     events_bottom = bottom
-    units = now_info.get("climate") or []
-    if units:
-        y = bottom - 24 - 18 * len(units[:5]) + 2
+    ac = now_info.get("air_con") if day.get("today") else None
+    if ac:
+        status, zone_lines, flags = air_con_lines(ac)
+        rows = bool(status) + len(zone_lines[:4]) + len(flags[:3])
+        y = bottom - 24 - 18 * rows + 2
         events_bottom = y - 8
+        width = _LEFT_W - 2 * _PAD
         draw.line((_PAD, y - 4, _LEFT_W - _PAD, y - 4), fill=LIGHT)
         draw.text((_PAD, y), "Air con", font=mid, fill=BLACK)
         y += 24
-        for c in units[:5]:
-            right = f"{round(c['current'])}°" if c.get("current") is not None else ""
-            rw = draw.textlength(right, font=small)
-            draw.text((_LEFT_W - _PAD - rw, y + 1), right, font=small, fill=BLACK)
-            if c.get("on"):
-                draw.rectangle((_PAD, y + 4, _PAD + 8, y + 12), fill=BLACK)
+        if status:
+            draw.text((_PAD, y + 1), _fit(draw, status, small, width), font=small, fill=BLACK)
+            y += 18
+        for z, name, temps in zone_lines[:4]:
+            box = (_PAD, y + 4, _PAD + 8, y + 12)
+            if z.get("open"):
+                draw.ellipse(box, fill=BLACK)
             else:
-                draw.rectangle((_PAD, y + 4, _PAD + 8, y + 12), outline=BLACK)
-            text = f"{c['name']}: {_climate_text(c)}"
-            draw.text((_PAD + 14, y + 1), _fit(draw, text, small, _LEFT_W - 2 * _PAD - 18 - rw), font=small,
-                      fill=BLACK)
+                draw.ellipse(box, outline=BLACK)
+            tw = draw.textlength(temps, font=small)
+            draw.text((_LEFT_W - _PAD - tw, y + 1), temps, font=small, fill=BLACK)
+            draw.text((_PAD + 14, y + 1), _fit(draw, name, small, int(width - 20 - tw)), font=small, fill=BLACK)
+            y += 18
+        for flag in flags[:3]:
+            draw.text((_PAD, y + 1), _fit(draw, flag, small, width), font=small, fill=BLACK)
             y += 18
 
     # ---- left: the day's events and to-dos (BR-SCR-05)

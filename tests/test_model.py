@@ -322,16 +322,35 @@ def test_reminders_start_their_lead_time_ahead_and_stop_when_done():  # BR-SCR-1
     assert [(r["name"], r["days"], r["overdue"]) for r in got] == [("Gutters", -3, True), ("Insurance", 26, False)]
 
 
-def test_climate_from_state():  # BR-SCR-13
+def test_air_con_reads_the_layout():  # BR-SCR-16
     from custom_components.clayr import model as m
 
-    c = m.climate_from_state("climate.hall", "heat_cool", {"friendly_name": "Hall", "temperature": 21,
-                                                           "current_temperature": "24.5", "fan_mode": "low"})
-    assert c == {"entity_id": "climate.hall", "name": "Hall", "mode": "Auto", "on": True, "target": 21.0,
-                 "current": 24.5, "fan": "low"}
-    off = m.climate_from_state("climate.den", "off", {"fan_mode": "high"})
-    assert off["mode"] == "Off" and not off["on"] and off["fan"] is None and off["name"] == "climate.den"
-    assert m.climate_from_state("climate.x", "unavailable", {}) is None
+    states = {
+        "input_select.mode": "Cooling", "climate.unit": "off", "input_boolean.smart": "on",
+        "input_boolean.guard": "off", "binary_sensor.pause": "off",
+        "climate.hall": "fan_only", "sensor.hall": "26.66", "input_number.hall": "23",
+        "input_boolean.hall_thermostat": "on", "input_boolean.hall_wants": "on",
+        "climate.den": "off", "sensor.den": "unavailable", "input_number.den": "22.5",
+        "input_boolean.den_thermostat": "off",
+    }
+    layout = {"mode": "input_select.mode", "unit": "climate.unit", "smart": "input_boolean.smart",
+              "guard": "input_boolean.guard", "pause": "binary_sensor.pause", "zones": [
+                  {"name": "Hall", "damper": "climate.hall", "temperature": "sensor.hall", "target": "input_number.hall",
+                   "thermostat": "input_boolean.hall_thermostat", "wants": "input_boolean.hall_wants"},
+                  {"name": "Den", "damper": "climate.den", "temperature": "sensor.den", "target": "input_number.den",
+                   "thermostat": "input_boolean.den_thermostat", "wants": "input_boolean.missing"},
+                  "not a zone"]}
+    ac = m.air_con(layout, states.get)
+    assert ac["mode"] == "Cooling" and ac["running"] is False and ac["calling"] is True
+    assert not ac["pause"] and not ac["smart_off"] and not ac["guard"]
+    hall, den = ac["zones"]
+    assert hall == {"name": "Hall", "open": True, "temperature": 26.66, "offline": False, "target": 23.0,
+                    "thermostat": True, "wants": True}
+    assert den["open"] is False and den["offline"] is True and den["thermostat"] is False and den["wants"] is None
+    assert m.air_con(None, states.get) is None
+    assert "sensor.hall" not in m.air_con_entities(layout, temperatures=False)
+    assert "sensor.hall" in m.air_con_entities(layout, temperatures=True)
+    assert "climate.unit" in m.air_con_entities(layout, temperatures=False)
 
 
 def test_kilowatts():  # BR-SCR-15

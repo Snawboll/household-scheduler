@@ -136,7 +136,7 @@ async def test_setup_from_the_ui(hass, fakes):  # BR-SET-01
     assert result["type"] is FlowResultType.FORM
     result = await hass.config_entries.flow.async_configure(result["flow_id"], OPTIONS)
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["options"] == {**OPTIONS, "climate": [], "indoor_temperature": None, "power_use": None,
+    assert result["options"] == {**OPTIONS, "air_con": None, "indoor_temperature": None, "power_use": None,
                                  "solar_power": None, "home_battery": None, "car_plugged_in": None,
                                  "car_charging": None, "car_power": None}
     await hass.async_block_till_done()
@@ -389,22 +389,31 @@ async def test_reminders_come_from_each_jobs_remind_ahead_time(hass, fakes):  # 
     assert [(r["name"], r["days"]) for r in got] == [("Insurance", 20)]
 
 
-async def test_screen_reads_temperatures_and_air_conditioners(hass, fakes):  # BR-SCR-13 BR-SET-01
+async def test_screen_reads_temperatures_and_the_air_con(hass, fakes):  # BR-SCR-13 BR-SCR-16 BR-SET-01
     hass.states.async_set(WEATHER, "sunny", {"friendly_name": "Home", "temperature": 30.2})
     hass.states.async_set("sensor.hall_temperature", "26.6", {"device_class": "temperature"})
-    hass.states.async_set("climate.hall", "cool", {"friendly_name": "Hall", "temperature": 21})
-    hass.states.async_set("climate.den", "unavailable", {})
-    entry = await _setup(hass, {**OPTIONS, "climate": ["climate.hall", "climate.den", "climate.gone"],
-                                "indoor_temperature": "sensor.hall_temperature"})
+    hass.states.async_set("input_select.mode", "Cooling")
+    hass.states.async_set("climate.unit", "off")
+    hass.states.async_set("climate.hall", "off")
+    hass.states.async_set("input_boolean.hall_thermostat", "on")
+    layout = {"mode": "input_select.mode", "unit": "climate.unit", "zones": [
+        {"name": "Hall", "damper": "climate.hall", "temperature": "sensor.hall_temperature",
+         "thermostat": "input_boolean.hall_thermostat"}]}
+    entry = await _setup(hass, {**OPTIONS, "air_con": layout, "indoor_temperature": "sensor.hall_temperature"})
     now = entry.runtime_data.now()
     assert now["outside"] == 30.2 and now["inside"] == 26.6
-    assert [(c["name"], c["mode"], c["target"]) for c in now["climate"]] == [("Hall", "Cool", 21.0)]
-    before = hass.states.get("sensor.clayr_screen").state
-    hass.states.async_set("climate.hall", "off", {"friendly_name": "Hall"})
-    await hass.async_block_till_done()
+    assert now["air_con"]["mode"] == "Cooling" and now["air_con"]["zones"][0]["open"] is False
     from pytest_homeassistant_custom_component.common import async_fire_time_changed
 
+    before = hass.states.get("sensor.clayr_screen").state
+    hass.states.async_set("sensor.hall_temperature", "26.9")  # a room temperature alone: no new picture
+    await hass.async_block_till_done()
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=2))
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.clayr_screen").state == before
+    hass.states.async_set("climate.hall", "fan_only")  # a zone opening: a new picture
+    await hass.async_block_till_done()
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=4))
     await hass.async_block_till_done()
     assert hass.states.get("sensor.clayr_screen").state != before
 

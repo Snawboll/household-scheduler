@@ -9,14 +9,14 @@
           "todo_lists": "To-do lists (items with a due date show on that day)",
           "weather": "Weather forecast",
           "people": "People (in the order their jobs show)",
-          "climate": "Air conditioners (their status shows on the screen)",
           "indoor_temperature": "Inside temperature sensor (for the screen)",
           "power_use": "Power the house is using (for the screen)",
           "solar_power": "Solar power",
           "home_battery": "Home battery level",
           "car_plugged_in": "Car plugged in (binary sensor)",
           "car_charging": "Car charging (binary sensor)",
-          "car_power": "Car charging power"
+          "car_power": "Car charging power",
+          "air_con": "Air con layout for the screen (YAML: mode, unit, smart, guard, pause, zones; see the README)"
         }
       }
     },
@@ -35,14 +35,14 @@
           "weather": "Weather forecast",
           "people": "People (in the order their jobs show)",
           "new_screen_key": "Make a new screen key (the old address stops working)",
-          "climate": "Air conditioners (their status shows on the screen)",
           "indoor_temperature": "Inside temperature sensor (for the screen)",
           "power_use": "Power the house is using (for the screen)",
           "solar_power": "Solar power",
           "home_battery": "Home battery level",
           "car_plugged_in": "Car plugged in (binary sensor)",
           "car_charging": "Car charging (binary sensor)",
-          "car_power": "Car charging power"
+          "car_power": "Car charging power",
+          "air_con": "Air con layout for the screen (YAML: mode, unit, smart, guard, pause, zones; see the README)"
         }
       }
     }

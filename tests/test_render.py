@@ -211,20 +211,35 @@ def test_weather_icons_draw_something_for_each_condition():  # BR-SCR-12
         assert 0 in img.tobytes(), condition
 
 
-def test_temperature_now_and_air_conditioners(monkeypatch):  # BR-SCR-13
+def test_temperature_now(monkeypatch):  # BR-SCR-13
     drawn = _spy(monkeypatch)
-    info = {"outside": 30.2, "inside": 26.6, "climate": [
-        {"name": "Hall", "mode": "Cool", "on": True, "target": 21.0, "current": 24.9, "fan": "high"},
-        {"name": "Den", "mode": "Off", "on": False, "target": None, "current": None, "fan": None},
-    ]}
-    render.render_day(_day(), now=NOW, now_info=info)
+    render.render_day(_day(), now=NOW, now_info={"outside": 30.2, "inside": 26.6})
     assert any(t.startswith("Now 30° outside, 27° inside · ") for t in drawn)
-    assert "Air con" in drawn
-    assert "Hall: Cool to 21° · fan high" in drawn and "25°" in drawn
-    assert "Den: Off" in drawn
     drawn.clear()
-    render.render_day(dict(_day(), today=False, date="2030-03-05"), now=NOW, now_info=info)
+    render.render_day(dict(_day(), today=False, date="2030-03-05"), now=NOW, now_info={"outside": 30.2})
     assert not any(t.startswith("Now ") for t in drawn)  # "now" only on today
+
+
+def test_air_con_block(monkeypatch):  # BR-SCR-16
+    ac = {"mode": "Cooling", "running": False, "calling": False, "pause": True, "smart_off": True, "guard": True,
+          "zones": [
+              {"name": "Hall", "open": True, "temperature": 26.66, "offline": False, "target": 23.0, "thermostat": False},
+              {"name": "Den", "open": False, "temperature": None, "offline": True, "target": 22.5, "thermostat": False},
+          ]}
+    status, zones, flags = render.air_con_lines(ac)
+    assert status == "Cooling · idle, no zone calling"
+    assert [(n, t) for _, n, t in zones] == [("Hall", "26.7° · set 23°"), ("Den", "set 22.5°")]
+    assert flags == ["Thermostat off: all zones", "Sensor offline: Den", "Price spike pause", "Smart control off",
+                     "Supply guard on"]
+    assert render.air_con_lines(dict(ac, running=True))[0] == "Cooling · running"
+    assert render.air_con_lines(dict(ac, calling=True))[0] == "Cooling · idle"
+    assert render.air_con_lines(dict(ac, mode="Off"))[0] == "Off"
+    quiet = dict(ac, pause=False, smart_off=False, guard=False,
+                 zones=[dict(z, thermostat=True, offline=False) for z in ac["zones"]])
+    assert render.air_con_lines(quiet)[2] == []
+    drawn = _spy(monkeypatch)
+    render.render_day(_day(), now=NOW, now_info={"air_con": ac})
+    assert "Air con" in drawn and "Hall" in drawn and "26.7° · set 23°" in drawn
     drawn.clear()
     render.render_day(_day(), now=NOW)
     assert "Air con" not in drawn

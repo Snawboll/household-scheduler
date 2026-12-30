@@ -188,10 +188,10 @@ async def read_past_hours(hass: HomeAssistant, weather: str | None, tz: tzinfo) 
     return model.past_hours(readings, start, now)
 
 
-def read_now(hass: HomeAssistant, weather: str | None, indoor: str | None, climates: list[str],
+def read_now(hass: HomeAssistant, weather: str | None, indoor: str | None, layout: dict[str, Any] | None,
              energy: dict[str, str | None] | None = None) -> dict[str, Any]:
-    """BR-SCR-13: the temperature outside (the weather entity's) and inside (the chosen sensor),
-    and the chosen climate entities, from their states now. Missing ones are left out."""
+    """BR-SCR-13, BR-SCR-15, BR-SCR-16: the temperature outside (the weather entity's) and
+    inside (the chosen sensor), the air con and energy, from their states now."""
 
     def number(entity_id: str | None, attr: str | None = None) -> float | None:
         state = hass.states.get(entity_id) if entity_id else None
@@ -199,14 +199,12 @@ def read_now(hass: HomeAssistant, weather: str | None, indoor: str | None, clima
             return None
         return model.to_float(state.attributes.get(attr) if attr else state.state)
 
-    units = []
-    for entity_id in climates:
-        state = hass.states.get(entity_id)
-        unit = model.climate_from_state(entity_id, state.state, dict(state.attributes)) if state else None
-        if unit:
-            units.append(unit)
-    return {"outside": number(weather, "temperature"), "inside": number(indoor), "climate": units,
-            "energy": read_energy(hass, energy or {})}
+    def get(entity_id: str) -> str | None:
+        st = hass.states.get(entity_id)
+        return st.state if st else None
+
+    return {"outside": number(weather, "temperature"), "inside": number(indoor),
+            "air_con": model.air_con(layout, get), "energy": read_energy(hass, energy or {})}
 
 
 def read_energy(hass: HomeAssistant, chosen: dict[str, str | None]) -> dict[str, Any]:

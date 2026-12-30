@@ -450,10 +450,6 @@ def reminders(jobs: list[dict[str, Any]], today: date) -> list[dict[str, Any]]:
     return sorted(out, key=lambda r: (r["next_due"], r["name"].casefold()))
 
 
-HVAC_WORDS = {"off": "Off", "cool": "Cool", "heat": "Heat", "heat_cool": "Auto", "auto": "Auto",
-              "fan_only": "Fan", "dry": "Dry"}
-
-
 def to_float(value: Any) -> float | None:
     try:
         return float(value)
@@ -461,19 +457,65 @@ def to_float(value: Any) -> float | None:
         return None
 
 
-def climate_from_state(entity_id: str, state: str, attrs: dict[str, Any]) -> dict[str, Any] | None:
-    """BR-SCR-13: a climate entity as name, mode, target and current temperature."""
-    if state in ("unavailable", "unknown"):
+def air_con(layout: dict[str, Any] | None, get) -> dict[str, Any] | None:
+    """BR-SCR-16: a ducted air conditioner with zones, as setup's layout describes it.
+
+    `layout` names the entities (all optional): `mode` (the master AC mode, such as an
+    input_select of Heating/Cooling/Off), `unit` (the unit's climate entity: on means
+    running), `smart`, `guard` and `pause` (booleans for smart control, the supply air
+    guard and a price pause), and `zones`, each with a `name`, a `damper` (its climate
+    entity: anything but off is open), a room `temperature`, a `target`, a `thermostat`
+    (on when the zone's thermostat is on) and `wants` (on when the zone wants air con).
+    `get(entity_id)` returns the entity's state string, or None when it's missing.
+    """
+    if not layout:
         return None
+
+    def state(key_or_id: str | None) -> str | None:
+        value = get(key_or_id) if key_or_id else None
+        return None if value in (None, "unavailable", "unknown") else value
+
+    def on(entity_id: str | None) -> bool | None:
+        value = state(entity_id)
+        return None if value is None else value == "on"
+
+    zones = []
+    for zone in layout.get("zones") or []:
+        if not isinstance(zone, dict):
+            continue
+        damper = state(zone.get("damper"))
+        temp = to_float(state(zone.get("temperature")))
+        zones.append({
+            "name": str(zone.get("name") or zone.get("damper") or "Zone"),
+            "open": None if damper is None else damper != "off",
+            "temperature": temp,
+            "offline": bool(zone.get("temperature")) and temp is None,
+            "target": to_float(state(zone.get("target"))),
+            "thermostat": on(zone.get("thermostat")),
+            "wants": on(zone.get("wants")),
+        })
+    unit = state(layout.get("unit"))
     return {
-        "entity_id": entity_id,
-        "name": attrs.get("friendly_name") or entity_id,
-        "mode": HVAC_WORDS.get(state, state.replace("_", " ").capitalize()),
-        "on": state != "off",
-        "target": to_float(attrs.get("temperature")),
-        "current": to_float(attrs.get("current_temperature")),
-        "fan": attrs.get("fan_mode") if state != "off" else None,
+        "mode": state(layout.get("mode")),
+        "running": None if unit is None else unit != "off",
+        "calling": any(z["wants"] for z in zones),
+        "pause": on(layout.get("pause")) is True,
+        "smart_off": on(layout.get("smart")) is False,
+        "guard": on(layout.get("guard")) is True,
+        "zones": zones,
     }
+
+
+def air_con_entities(layout: dict[str, Any] | None, *, temperatures: bool) -> set[str]:
+    """Every entity the layout names (room temperatures only when asked)."""
+    if not layout:
+        return set()
+    ids = {layout.get(k) for k in ("mode", "unit", "smart", "guard", "pause")}
+    for zone in layout.get("zones") or []:
+        if isinstance(zone, dict):
+            keys = ("damper", "target", "thermostat", "wants") + (("temperature",) if temperatures else ())
+            ids |= {zone.get(k) for k in keys}
+    return {i for i in ids if isinstance(i, str) and i}
 
 
 def kilowatts(state: str, unit: str | None) -> float | None:

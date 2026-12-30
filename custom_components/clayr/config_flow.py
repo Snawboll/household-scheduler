@@ -14,12 +14,12 @@ from homeassistant.helpers import selector
 import voluptuous as vol
 
 from .const import (
+    CONF_AIR_CON,
     CONF_BATTERY,
     CONF_CALENDARS,
     CONF_CAR_CHARGING,
     CONF_CAR_PLUGGED,
     CONF_CAR_POWER,
-    CONF_CLIMATE,
     CONF_INDOOR,
     CONF_PEOPLE,
     CONF_POWER_USE,
@@ -51,9 +51,7 @@ def _schema(current: dict[str, Any]) -> vol.Schema:
         vol.Optional(CONF_PEOPLE, default=current.get(CONF_PEOPLE, [])): selector.EntitySelector(
             selector.EntitySelectorConfig(domain="person", multiple=True)
         ),
-        vol.Optional(CONF_CLIMATE, default=current.get(CONF_CLIMATE, [])): selector.EntitySelector(
-            selector.EntitySelectorConfig(domain="climate", multiple=True)
-        ),
+        _optional(current, CONF_AIR_CON): selector.ObjectSelector(),
         (vol.Optional(CONF_INDOOR, default=indoor) if indoor else vol.Optional(CONF_INDOOR)): (
             selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor", device_class="temperature"))
         ),
@@ -83,7 +81,7 @@ def _clean(user_input: dict[str, Any]) -> dict[str, Any]:
         CONF_TODO_LISTS: list(user_input.get(CONF_TODO_LISTS) or []),
         CONF_WEATHER: user_input.get(CONF_WEATHER) or None,
         CONF_PEOPLE: list(user_input.get(CONF_PEOPLE) or []),
-        CONF_CLIMATE: list(user_input.get(CONF_CLIMATE) or []),
+        CONF_AIR_CON: user_input.get(CONF_AIR_CON) if isinstance(user_input.get(CONF_AIR_CON), dict) else None,
         CONF_INDOOR: user_input.get(CONF_INDOOR) or None,
         **{key: user_input.get(key) or None for key, _ in _ENERGY_FIELDS},
     }
