@@ -269,6 +269,7 @@ async def test_websocket_subscribe_sends_days_and_updates(hass, fakes, hass_ws_c
     first = await client.receive_json()
     assert first["type"] == "event" and len(first["event"]["days"]) == 7
     assert [p["name"] for p in first["event"]["people"]] == ["Alex", "Sam"]
+    assert first["event"]["reminders"] == [] and "energy" in first["event"]["now"]  # BR-UI-16 BR-UI-17
     # A reload keeps the subscription working.
     await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done()

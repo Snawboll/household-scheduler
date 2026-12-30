@@ -161,6 +161,46 @@ check("BR-UI-12 the Jobs card API is used only at version 1 with openJob", () =>
   eq(L.jobsApi(reg({ apiVersion: 1.3, openJob() {} })) !== null, true);
 });
 
+check("BR-UI-14 temperature now", () => {
+  eq(L.nowLine({ outside: 30.2, inside: 26.6 }), "Now 30° outside, 27° inside");
+  eq(L.nowLine({ inside: 21 }), "Now 21° inside");
+  eq(L.nowLine({}), "");
+});
+
+check("BR-UI-15 later this week lists the coming days' events once", () => {
+  const days = [day(0, { events: [{ title: "Today thing" }] }), day(1, { events: [{ title: "Swim" }, { title: "Camp" }] }),
+    day(2, { events: [{ title: "Camp", continues: true }, { title: "Dentist" }] })];
+  eq(L.laterThisWeek(days, 0).map((x) => x.ev.title), ["Swim", "Camp", "Dentist"]);
+  eq(L.laterThisWeek(days, 1).map((x) => x.ev.title), ["Dentist"]);
+});
+
+check("BR-UI-16 when a reminder is due", () => {
+  eq(L.dueText({ next_due: iso(0), days: 0 }), "due today");
+  eq(L.dueText({ next_due: iso(1), days: 1 }), "due tomorrow");
+  ok(L.dueText({ next_due: iso(5), days: 5 }).endsWith("(in 5 days)"), "in N days");
+  ok(L.dueText({ next_due: iso(-2), days: -2 }).startsWith("was due "), "late");
+});
+
+check("BR-UI-17 energy parts", () => {
+  eq(L.energyParts({ use_kw: 0.209, solar_kw: 3.619, battery_pct: 22.49, car_plugged: false, car_charging: false }).map((p) => p.text),
+    ["Using 0.2 kW", "Solar 3.6 kW", "Battery 22%", "Car not plugged in"]);
+  eq(L.energyParts({ car_plugged: true, car_charging: true, car_kw: 7.2 }).map((p) => p.text), ["Car charging 7.2 kW"]);
+  eq(L.energyParts({ car_plugged: true, car_charging: false }).map((p) => p.text), ["Car plugged in, not charging"]);
+  eq(L.energyParts(null), []);
+});
+
+check("BR-UI-18 air con lines", () => {
+  const ac = { mode: "Cooling", running: false, calling: false, pause: true, smart_off: false, guard: false, zones: [
+    { name: "Hall", open: true, temperature: 26.66, target: 23, thermostat: false, offline: false },
+    { name: "Den", open: false, temperature: null, target: 22.5, thermostat: false, offline: true }] };
+  const a = L.airConLines(ac);
+  eq(a.status, "Cooling · idle, no zone calling");
+  eq(a.zones.map((z) => [z.zone.name, z.temps]), [["Hall", "26.7° · set 23°"], ["Den", "set 22.5°"]]);
+  eq(a.flags, ["Thermostat off: all zones", "Sensor offline: Den", "Price spike pause"]);
+  eq(L.airConLines({ ...ac, running: true }).status, "Cooling · running");
+  eq(L.airConLines({ ...ac, mode: "Off" }).status, "Off");
+});
+
 check("NFR-01 text is escaped", () => {
   eq(L.esc('<b>"x"</b>'), "&lt;b&gt;&quot;x&quot;&lt;/b&gt;");
 });
@@ -293,6 +333,32 @@ renderCheck("BR-UI-05 the person filter hides other people's jobs", async () => 
   await tick();
   const html = el.shadowRoot.innerHTML;
   ok(!html.includes("Alex · 1 job") && html.includes("Anyone"), "only Anyone's jobs for Sam");
+  el.remove();
+});
+
+renderCheck("BR-UI-14/15/16/17/18 the card shows now, later this week, reminders, energy and the air con", async () => {
+  const el = window.document.createElement("clayr-card");
+  window.document.body.appendChild(el);
+  el.setConfig({});
+  const hass = fakeHass();
+  const p = payload();
+  p.days[2].events = [{ title: "Dentist", all_day: false, start: at(2, 9), continues: false }];
+  p.reminders = [{ name: "Insurance", next_due: iso(20), days: 20, overdue: false }];
+  p.now = { outside: 30.2, inside: 26.6, energy: { use_kw: 0.2, solar_kw: 3.6 },
+    air_con: { mode: "Cooling", running: true, zones: [{ name: "Hall", open: true, temperature: 24, target: 23 }] } };
+  hass.connection.subscribeMessage = (cb) => { setTimeout(() => cb(p), 0); return Promise.resolve(() => {}); };
+  el.hass = hass;
+  await tick();
+  const html = el.shadowRoot.innerHTML;
+  ok(html.includes("Now 30° outside, 27° inside"), "now line");
+  ok(html.includes("Later this week") && html.includes("Dentist"), "later this week");
+  ok(html.includes("Reminders") && html.includes("Insurance") && html.includes("(in 20 days)"), "reminders");
+  ok(html.includes("Energy") && html.includes("Solar 3.6 kW"), "energy");
+  ok(html.includes("Air con") && html.includes("Cooling · running") && el.shadowRoot.querySelector(".door.open"), "air con");
+  el.shadowRoot.querySelectorAll(".day")[1].click(); // tomorrow: no "now", energy or air con
+  const later = el.shadowRoot.innerHTML;
+  ok(!later.includes("Now 30°") && !later.includes("Energy") && !later.includes("Air con"), "today only");
+  ok(later.includes("Reminders"), "reminders stay");
   el.remove();
 });
 

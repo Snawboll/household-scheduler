@@ -19,7 +19,7 @@
  * `customElements.get("clayr-card").logic` for tests/e2e/logic.js.
  */
 
-const VERSION = "0.4.8";
+const VERSION = "0.4.9";
 const DOMAIN = "clayr";
 const FILTER_KEY = "clayr-card:filter"; // BR-UI-05: per browser
 const HEADS_UP_MAX = 5; // BR-UI-04
@@ -247,9 +247,75 @@ const hourlyGraph = (hours, dayIso, w = 320, h = 110) => {
   };
 };
 
+// BR-UI-14: "Now 30° outside, 27° inside" (today only).
+const nowLine = (now) => {
+  const parts = [];
+  if (now?.outside != null) parts.push(`${Math.round(now.outside)}° outside`);
+  if (now?.inside != null) parts.push(`${Math.round(now.inside)}° inside`);
+  return parts.length ? `Now ${parts.join(", ")}` : "";
+};
+
+// BR-UI-15: the events of the days after the one shown, each once, on its first day.
+const laterThisWeek = (days, sel) => {
+  const out = [];
+  for (const d of days.slice(sel + 1)) {
+    for (const ev of d.events || []) if (!ev.continues) out.push({ date: d.date, ev });
+  }
+  return out;
+};
+
+// BR-UI-16: "was due Mon 28 Dec", "due today", "due tomorrow", "due Fri 2 Jan (in 3 days)".
+const dueText = (r) => {
+  const d = localDate(r.next_due).toLocaleDateString("en-AU", { weekday: "short", day: "numeric", month: "short" }).replace(",", "");
+  if (r.days < 0) return `was due ${d}`;
+  if (r.days === 0) return "due today";
+  if (r.days === 1) return "due tomorrow";
+  return `due ${d} (in ${r.days} days)`;
+};
+
+// BR-UI-17: energy now, as the screen shows it (BR-SCR-15).
+const energyParts = (e) => {
+  if (!e) return [];
+  const kw = (v) => `${v.toFixed(1)} kW`;
+  const parts = [];
+  if (e.use_kw != null) parts.push({ key: "use", text: `Using ${kw(e.use_kw)}` });
+  if (e.solar_kw != null) parts.push({ key: "solar", text: `Solar ${kw(Math.max(e.solar_kw, 0))}` });
+  if (e.battery_pct != null) parts.push({ key: "battery", text: `Battery ${Math.round(e.battery_pct)}%` });
+  if (e.car_charging) parts.push({ key: "car", text: `Car charging${e.car_kw ? ` ${kw(e.car_kw)}` : ""}` });
+  else if (e.car_plugged) parts.push({ key: "car", text: "Car plugged in, not charging" });
+  else if (e.car_plugged === false || e.car_charging === false) parts.push({ key: "car", text: "Car not plugged in" });
+  return parts;
+};
+
+// BR-UI-18: the air con, as the screen shows it (BR-SCR-16).
+const airConLines = (ac) => {
+  let status = "";
+  if (ac.mode && ac.mode.toLowerCase() !== "off") {
+    status = ac.running ? `${ac.mode} · running` : ac.calling ? `${ac.mode} · idle` : `${ac.mode} · idle, no zone calling`;
+  } else if (ac.mode) status = "Off";
+  else if (ac.running != null) status = ac.running ? "Running" : "Idle";
+  const zs = ac.zones || [];
+  const zones = zs.map((z) => ({
+    zone: z,
+    temps: [z.temperature != null ? `${z.temperature.toFixed(1)}°` : "", z.target != null ? `set ${+z.target}°` : ""].filter(Boolean).join(" · "),
+  }));
+  const which = (test) => {
+    const names = zs.filter(test).map((z) => z.name);
+    return names.length === zs.length && zs.length > 1 ? "all zones" : names.join(", ");
+  };
+  const flags = [];
+  if (zs.some((z) => z.thermostat === false)) flags.push(`Thermostat off: ${which((z) => z.thermostat === false)}`);
+  if (zs.some((z) => z.offline)) flags.push(`Sensor offline: ${which((z) => z.offline)}`);
+  if (ac.pause) flags.push("Price spike pause");
+  if (ac.smart_off) flags.push("Smart control off");
+  if (ac.guard) flags.push("Supply guard on");
+  return { status, zones, flags };
+};
+
 const LOGIC = {
   duration, localDate, weatherEmoji, dayLabel, stripMarks, eventTime, personLine, foldRoutines, filterGroups, headsUp,
   tileEdge, tileStatus, jobActions, actionCall, jobKey, pruneGone, timeline, hourlyGraph, jobsApi, esc,
+  nowLine, laterThisWeek, dueText, energyParts, airConLines,
 };
 
 // ------------------------------------------------------------ the card
@@ -284,7 +350,7 @@ const STYLE = `
   .empty { color: var(--secondary-text-color); padding: 6px 0; }
   .row.past { opacity: .55; }
   .live { color: var(--primary-color); font-weight: 500; }
-  .wxgraph { width: 100%; height: auto; display: block; margin: 0 0 6px; }
+  .wxgraph { width: 100%; max-width: 560px; height: auto; display: block; margin: 0 0 6px; }
   .wxgraph .tline { fill: none; stroke: var(--warning-color, #f59e0b); stroke-width: 2; stroke-linejoin: round; }
   .wxgraph .tpast { fill: none; stroke: var(--secondary-text-color); stroke-width: 2; stroke-linejoin: round; opacity: .6; }
   .wxgraph .pastbg { fill: var(--secondary-text-color); opacity: .08; }
@@ -315,6 +381,21 @@ const STYLE = `
   household-job-tile[missing] { display: none; }
   .strip.routines .rt { background: transparent; border-top: 1px solid var(--divider-color); border-right: 1px solid var(--divider-color); border-bottom: 1px solid var(--divider-color); padding-top: 6px; padding-bottom: 6px; }
   .sublane { display: flex; align-items: center; gap: 4px; margin: 8px 0 4px; font-size: .8em; font-weight: 700; letter-spacing: .04em; color: var(--secondary-text-color); --mdc-icon-size: 16px; }
+  .panels { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 8px 16px; }
+  .later .when { display: inline-block; min-width: 6.5em; font-size: .85em; color: var(--secondary-text-color); }
+  .rem { display: flex; justify-content: space-between; gap: 8px; }
+  .rem .due { font-size: .85em; color: var(--secondary-text-color); white-space: nowrap; }
+  .rem.late .due { color: var(--error-color, #db4437); font-weight: 500; }
+  .energy { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 12px; }
+  .energy div { display: flex; align-items: center; gap: 6px; --mdc-icon-size: 18px; }
+  .energy ha-icon { color: var(--secondary-text-color); }
+  .zone { display: flex; align-items: center; gap: 8px; padding: 3px 0; }
+  .zone .z { flex: 1; }
+  .zone .t { font-size: .9em; color: var(--secondary-text-color); white-space: nowrap; }
+  .zone .door { width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--secondary-text-color); flex: none; }
+  .zone .door.open { background: var(--primary-color); border-color: var(--primary-color); }
+  .acstatus { font-weight: 500; margin-bottom: 2px; }
+  .flag { font-size: .85em; color: var(--warning-color, #f59e0b); }
   #toast { position: sticky; bottom: 0; margin-top: 8px; padding: 8px 12px; border-radius: 8px; background: var(--primary-text-color); color: var(--card-background-color); font-size: .9em; }
   #toast[hidden] { display: none; }
 `;
@@ -479,6 +560,9 @@ class ClayrCard extends HTMLElement {
     // Header and weather.
     const label = dayLabel(day);
     parts.push(`<div class="head">${esc(label.long)}</div>`);
+    const extra = this._data.now || {};
+    const nl = day.today ? nowLine(extra) : "";
+    if (nl) parts.push(`<div class="wxline nowline">${esc(nl)}</div>`);
     if (day.weather) {
       const w = day.weather;
       const bits = [`${weatherEmoji(w.condition)} ${w.condition || ""}`.trim()];
@@ -507,6 +591,16 @@ class ClayrCard extends HTMLElement {
       parts.push(`<div class="row${item.past ? " past" : ""}"><div>${esc(e.title)}${item.live ? ' <span class="live">· on now</span>' : ""}</div><div class="sub">${esc(when)}</div></div>`);
     }
 
+    // Later this week (BR-UI-15).
+    const later = laterThisWeek(days, this._sel);
+    if (later.length) {
+      parts.push(`<h3>Later this week</h3>${later.map(({ date, ev }) => {
+        const d = localDate(date).toLocaleDateString("en-AU", { weekday: "short", day: "numeric" }).replace(",", "");
+        const t = ev.all_day || !ev.start ? "" : ` ${clock(ev.start)}`;
+        return `<div class="row later"><span class="when">${esc(d + t)}</span>${esc(ev.title)}</div>`;
+      }).join("")}`);
+    }
+
     // Jobs (BR-UI-06/07).
     const jobs = day.jobs;
     const groups = filterGroups(jobs.groups, filter);
@@ -533,6 +627,23 @@ class ClayrCard extends HTMLElement {
     if (day.todos.length) {
       parts.push(`<h3>To-dos due</h3>${day.todos.map((t) => `<div class="row"><div${t.overdue ? ' class="over"' : ""}>${esc(t.title)}</div><div class="sub">${esc(this._listName(t.list))}${t.due_time ? ` · ${esc(clock(t.due_time))}` : ""}${t.overdue ? " · overdue" : ""}</div></div>`).join("")}`);
     }
+
+    // Reminders, energy and the air con, side by side where there's room (BR-UI-16/17/18).
+    const panels = [];
+    const reminders = this._data.reminders;
+    if (Array.isArray(reminders)) {
+      panels.push(`<div><h3>Reminders</h3>${reminders.length ? reminders.map((r) => `<div class="row rem${r.overdue ? " late" : ""}"><span>${esc(r.name)}</span><span class="due">${esc(dueText(r))}</span></div>`).join("") : '<div class="empty">No reminders coming up</div>'}</div>`);
+    }
+    const energy = day.today ? energyParts(extra.energy) : [];
+    if (energy.length) {
+      const icons = { use: "mdi:home-lightning-bolt", solar: "mdi:solar-power", battery: "mdi:home-battery", car: "mdi:ev-station" };
+      panels.push(`<div><h3>Energy</h3><div class="energy">${energy.map((p) => `<div><ha-icon icon="${icons[p.key]}"></ha-icon>${esc(p.text)}</div>`).join("")}</div></div>`);
+    }
+    if (day.today && extra.air_con) {
+      const a = airConLines(extra.air_con);
+      panels.push(`<div><h3>Air con</h3>${a.status ? `<div class="acstatus">${esc(a.status)}</div>` : ""}${a.zones.map(({ zone, temps }) => `<div class="zone"><span class="door${zone.open ? " open" : ""}" title="${zone.open ? "Open" : "Closed"}"></span><span class="z">${esc(zone.name)}</span><span class="t">${esc(temps)}</span></div>`).join("")}${a.flags.map((f) => `<div class="flag">${esc(f)}</div>`).join("")}</div>`);
+    }
+    if (panels.length) parts.push(`<div class="panels">${panels.join("")}</div>`);
 
     body.innerHTML = parts.join("");
     body.querySelectorAll(JOBS_TILE).forEach((t) => { t.hass = this._hass; });
