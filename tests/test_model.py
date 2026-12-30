@@ -320,3 +320,15 @@ def test_reminders_start_their_lead_time_ahead_and_stop_when_done():  # BR-SCR-1
     ]
     got = m.reminders(jobs, today)
     assert [(r["name"], r["days"], r["overdue"]) for r in got] == [("Gutters", -3, True), ("Insurance", 26, False)]
+
+
+def test_climate_from_state():  # BR-SCR-13
+    from custom_components.clayr import model as m
+
+    c = m.climate_from_state("climate.hall", "heat_cool", {"friendly_name": "Hall", "temperature": 21,
+                                                           "current_temperature": "24.5", "fan_mode": "low"})
+    assert c == {"entity_id": "climate.hall", "name": "Hall", "mode": "Auto", "on": True, "target": 21.0,
+                 "current": 24.5, "fan": "low"}
+    off = m.climate_from_state("climate.den", "off", {"fan_mode": "high"})
+    assert off["mode"] == "Off" and not off["on"] and off["fan"] is None and off["name"] == "climate.den"
+    assert m.climate_from_state("climate.x", "unavailable", {}) is None

@@ -450,6 +450,32 @@ def reminders(jobs: list[dict[str, Any]], today: date) -> list[dict[str, Any]]:
     return sorted(out, key=lambda r: (r["next_due"], r["name"].casefold()))
 
 
+HVAC_WORDS = {"off": "Off", "cool": "Cool", "heat": "Heat", "heat_cool": "Auto", "auto": "Auto",
+              "fan_only": "Fan", "dry": "Dry"}
+
+
+def to_float(value: Any) -> float | None:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def climate_from_state(entity_id: str, state: str, attrs: dict[str, Any]) -> dict[str, Any] | None:
+    """BR-SCR-13: a climate entity as name, mode, target and current temperature."""
+    if state in ("unavailable", "unknown"):
+        return None
+    return {
+        "entity_id": entity_id,
+        "name": attrs.get("friendly_name") or entity_id,
+        "mode": HVAC_WORDS.get(state, state.replace("_", " ").capitalize()),
+        "on": state != "off",
+        "target": to_float(attrs.get("temperature")),
+        "current": to_float(attrs.get("current_temperature")),
+        "fan": attrs.get("fan_mode") if state != "off" else None,
+    }
+
+
 def _covered(hour: dict[str, Any], forecast: list[dict[str, Any]]) -> bool:
     """A recorded hour the forecast also has (the forecast wins)."""
     return bool(forecast) and hour["time"] >= forecast[0]["time"]

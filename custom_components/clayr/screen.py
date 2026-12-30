@@ -93,18 +93,25 @@ async def screen_data(planner, offset: int = 0) -> dict[str, Any]:
     """The day the picture shows, the week for the tiles along the top (BR-SCR-12) and the
     reminders (BR-SCR-11)."""
     week = await planner.async_days(None, MAX_DAY + 1)
-    return {"day": week[offset], "week": week, "reminders": planner.reminders()}
+    return {"day": week[offset], "week": week, "reminders": planner.reminders(), "now": planner.now()}
 
 
 def screen_data_now(planner) -> dict[str, Any]:
     """The same for today, from what's in memory (for sensor.clayr_screen)."""
     week = planner.days(None, MAX_DAY + 1)
-    return {"day": week[0], "week": week, "reminders": planner.reminders()}
+    now = planner.now()
+    # Temperatures to the whole degree, so a small change doesn't redraw the screen.
+    rounded = {
+        "outside": None if now["outside"] is None else round(now["outside"]),
+        "inside": None if now["inside"] is None else round(now["inside"]),
+        "climate": [{**c, "current": None if c["current"] is None else round(c["current"])} for c in now["climate"]],
+    }
+    return {"day": week[0], "week": week, "reminders": planner.reminders(), "now": rounded}
 
 
 def _png(data: dict[str, Any], now, battery: int | None, select: int | None) -> bytes:
     return render.png(render.render_day(data["day"], now=now, week=data["week"],
-                                        reminders=data["reminders"], battery=battery, select=select))
+                                        reminders=data["reminders"], now_info=data.get("now"), battery=battery, select=select))
 
 
 def async_setup_screen(hass: HomeAssistant) -> None:

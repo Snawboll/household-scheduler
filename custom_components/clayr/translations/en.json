@@ -8,7 +8,9 @@
           "calendars": "Calendars",
           "todo_lists": "To-do lists (items with a due date show on that day)",
           "weather": "Weather forecast",
-          "people": "People (in the order their jobs show)"
+          "people": "People (in the order their jobs show)",
+          "climate": "Air conditioners (their status shows on the screen)",
+          "indoor_temperature": "Inside temperature sensor (for the screen)"
         }
       }
     },
@@ -26,7 +28,9 @@
           "todo_lists": "To-do lists (items with a due date show on that day)",
           "weather": "Weather forecast",
           "people": "People (in the order their jobs show)",
-          "new_screen_key": "Make a new screen key (the old address stops working)"
+          "new_screen_key": "Make a new screen key (the old address stops working)",
+          "climate": "Air conditioners (their status shows on the screen)",
+          "indoor_temperature": "Inside temperature sensor (for the screen)"
         }
       }
     }

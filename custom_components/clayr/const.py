@@ -7,6 +7,8 @@ CONF_CALENDARS = "calendars"
 CONF_TODO_LISTS = "todo_lists"
 CONF_WEATHER = "weather"
 CONF_PEOPLE = "people"
+CONF_CLIMATE = "climate"
+CONF_INDOOR = "indoor_temperature"
 
 EVENT_UPDATED = f"{DOMAIN}_updated"
 

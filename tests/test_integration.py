@@ -136,7 +136,7 @@ async def test_setup_from_the_ui(hass, fakes):  # BR-SET-01
     assert result["type"] is FlowResultType.FORM
     result = await hass.config_entries.flow.async_configure(result["flow_id"], OPTIONS)
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["options"] == OPTIONS
+    assert result["options"] == {**OPTIONS, "climate": [], "indoor_temperature": None}
     await hass.async_block_till_done()
     # Only once.
     again = await hass.config_entries.flow.async_init(DOMAIN, context={"source": "user"})
@@ -385,3 +385,23 @@ async def test_reminders_come_from_each_jobs_remind_ahead_time(hass, fakes):  # 
         "Rego", lead_days=30, every_days=365, next_due=(today + timedelta(days=40)).isoformat()))
     got = entry.runtime_data.reminders()
     assert [(r["name"], r["days"]) for r in got] == [("Insurance", 20)]
+
+
+async def test_screen_reads_temperatures_and_air_conditioners(hass, fakes):  # BR-SCR-13 BR-SET-01
+    hass.states.async_set(WEATHER, "sunny", {"friendly_name": "Home", "temperature": 30.2})
+    hass.states.async_set("sensor.hall_temperature", "26.6", {"device_class": "temperature"})
+    hass.states.async_set("climate.hall", "cool", {"friendly_name": "Hall", "temperature": 21})
+    hass.states.async_set("climate.den", "unavailable", {})
+    entry = await _setup(hass, {**OPTIONS, "climate": ["climate.hall", "climate.den", "climate.gone"],
+                                "indoor_temperature": "sensor.hall_temperature"})
+    now = entry.runtime_data.now()
+    assert now["outside"] == 30.2 and now["inside"] == 26.6
+    assert [(c["name"], c["mode"], c["target"]) for c in now["climate"]] == [("Hall", "Cool", 21.0)]
+    before = hass.states.get("sensor.clayr_screen").state
+    hass.states.async_set("climate.hall", "off", {"friendly_name": "Hall"})
+    await hass.async_block_till_done()
+    from pytest_homeassistant_custom_component.common import async_fire_time_changed
+
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=2))
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.clayr_screen").state != before

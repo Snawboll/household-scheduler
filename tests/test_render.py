@@ -128,7 +128,7 @@ def test_events_todos_and_titles(monkeypatch):  # BR-SCR-05
     assert "Swimming" in drawn and "9am" in drawn
     assert "Renew rego" in drawn and "late" in drawn
     assert "battery 80%" in drawn
-    assert "Partly cloudy · 24° / 12° · no rain · 2 jobs, 1 overdue" in drawn
+    assert "Partly cloudy · 24° / 12° · no rain" in drawn
     drawn.clear()
     render.render_day(_day([], today=False, events=[], date="2030-03-05"), now=NOW)
     assert "Tomorrow, Tuesday 5 March" in drawn
@@ -209,3 +209,39 @@ def test_weather_icons_draw_something_for_each_condition():  # BR-SCR-12
         img = Image.new("L", (24, 22), 255)
         render._weather_icon(ImageDraw.Draw(img), 0, 0, condition)
         assert 0 in img.tobytes(), condition
+
+
+def test_temperature_now_and_air_conditioners(monkeypatch):  # BR-SCR-13
+    drawn = _spy(monkeypatch)
+    info = {"outside": 30.2, "inside": 26.6, "climate": [
+        {"name": "Hall", "mode": "Cool", "on": True, "target": 21.0, "current": 24.9, "fan": "high"},
+        {"name": "Den", "mode": "Off", "on": False, "target": None, "current": None, "fan": None},
+    ]}
+    render.render_day(_day(), now=NOW, now_info=info)
+    assert any(t.startswith("Now 30° outside, 27° inside · ") for t in drawn)
+    assert "Air con" in drawn
+    assert "Hall: Cool to 21° · fan high" in drawn and "25°" in drawn
+    assert "Den: Off" in drawn
+    drawn.clear()
+    render.render_day(dict(_day(), today=False, date="2030-03-05"), now=NOW, now_info=info)
+    assert not any(t.startswith("Now ") for t in drawn)  # "now" only on today
+    drawn.clear()
+    render.render_day(_day(), now=NOW)
+    assert "Air con" not in drawn
+
+
+def test_later_this_week_lists_the_coming_days_events(monkeypatch):  # BR-SCR-14
+    drawn = _spy(monkeypatch)
+    week = [_day(),
+            {"date": "2030-03-05", "weather": None, "jobs": {"groups": []}, "events": [
+                {"title": "Swimming", "all_day": False, "start": "2030-03-05T09:00:00+10:00"},
+                {"title": "Camp", "all_day": True, "continues": False}]},
+            {"date": "2030-03-06", "weather": None, "jobs": {"groups": []}, "events": [
+                {"title": "Camp", "all_day": True, "continues": True}]}]
+    render.render_day(_day(), now=NOW, week=week)
+    assert "Later this week" in drawn
+    assert "Tue 5 9am" in drawn and "Swimming" in drawn and "Tue 5" in drawn
+    assert drawn.count("Camp") == 1  # a continuing event isn't listed again
+    drawn.clear()
+    render.render_day(_day(), now=NOW, week=[_day()])
+    assert "Later this week" not in drawn

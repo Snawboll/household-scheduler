@@ -186,3 +186,22 @@ async def read_past_hours(hass: HomeAssistant, weather: str | None, tz: tzinfo) 
         return []
     readings = [(st.last_updated.astimezone(tz), st.attributes.get("temperature")) for st in found.get(weather, [])]
     return model.past_hours(readings, start, now)
+
+
+def read_now(hass: HomeAssistant, weather: str | None, indoor: str | None, climates: list[str]) -> dict[str, Any]:
+    """BR-SCR-13: the temperature outside (the weather entity's) and inside (the chosen sensor),
+    and the chosen climate entities, from their states now. Missing ones are left out."""
+
+    def number(entity_id: str | None, attr: str | None = None) -> float | None:
+        state = hass.states.get(entity_id) if entity_id else None
+        if state is None:
+            return None
+        return model.to_float(state.attributes.get(attr) if attr else state.state)
+
+    units = []
+    for entity_id in climates:
+        state = hass.states.get(entity_id)
+        unit = model.climate_from_state(entity_id, state.state, dict(state.attributes)) if state else None
+        if unit:
+            units.append(unit)
+    return {"outside": number(weather, "temperature"), "inside": number(indoor), "climate": units}

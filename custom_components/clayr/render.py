@@ -174,18 +174,19 @@ def render_day(
     now: datetime,
     week: list[dict[str, Any]] | None = None,
     reminders: list[dict[str, Any]] | None = None,
+    now_info: dict[str, Any] | None = None,
     title: str = "Clayr",
     battery: int | None = None,
     select: int | None = None,
 ) -> Image.Image:
     """The day as an 800x480 black-and-white image (BR-SCR-01)."""
-    return _draw(day, now, week or [], reminders, title, battery, select)[0]
+    return _draw(day, now, week or [], reminders, now_info or {}, title, battery, select)[0]
 
 
 def shown_jobs(day: dict[str, Any], *, now: datetime, reminders: list[dict[str, Any]] | None = None
                ) -> list[dict[str, Any]]:
     """BR-SCR-09: the jobs the picture shows, in the order the highlight moves through them."""
-    return _draw(day, now, [], reminders, "Clayr", None, None)[1]
+    return _draw(day, now, [], reminders, {}, "Clayr", None, None)[1]
 
 
 def _short_date(day: date) -> str:
@@ -289,7 +290,27 @@ def _week_strip(draw, week: list[dict[str, Any]], shown: str, y0: int, height: i
             draw.rectangle(sq, fill=ink)
 
 
-def _draw(day, now, week, reminders, title, battery, select):
+def _now_line(info: dict[str, Any]) -> str:
+    """BR-SCR-13: "Now 30° outside, 27° inside"."""
+    parts = []
+    if info.get("outside") is not None:
+        parts.append(f"{round(info['outside'])}° outside")
+    if info.get("inside") is not None:
+        parts.append(f"{round(info['inside'])}° inside")
+    return ("Now " + ", ".join(parts)) if parts else ""
+
+
+def _climate_text(c: dict[str, Any]) -> str:
+    """BR-SCR-13: "Off", "Cool to 21° · fan high", "Auto"."""
+    text = c["mode"]
+    if c.get("on") and c.get("target") is not None:
+        text += f" to {c['target']:g}°"
+    if c.get("on") and c.get("fan"):
+        text += f" · fan {c['fan']}"
+    return text
+
+
+def _draw(day, now, week, reminders, now_info, title, battery, select):
     img = Image.new("L", (WIDTH, HEIGHT), WHITE)
     draw = ImageDraw.Draw(img)
     draw.fontmode = "1"  # no anti-aliasing: the screen has no greys
@@ -317,10 +338,8 @@ def _draw(day, now, week, reminders, title, battery, select):
         _week_strip(draw, week, day["date"], 4, strip_h)
     y0 = strip_h + 10 if week else 10
     draw.text((_PAD, y0), _fit(draw, _day_title(the_day, today), mid24, 450), font=mid24, fill=BLACK)
-    n_jobs = sum(len(p["jobs"]) for p in people)
-    n_late = sum(1 for p in people for j in p["jobs"] if j.get("overdue"))
-    counts = f"{n_jobs} jobs, {n_late} overdue" if n_jobs else "No jobs"
-    line2 = f"{_weather_line(day.get('weather'))} · {counts}"
+    now_text = _now_line(now_info) if day.get("today") else ""
+    line2 = " · ".join(t for t in (now_text, _weather_line(day.get("weather"))) if t)
     draw.text((_PAD, y0 + 30), _fit(draw, line2, body, 450), font=body, fill=BLACK)
     header_bottom = y0 + 56
     _graph(draw, day.get("hourly") or [], (480, y0 - 4, WIDTH - _PAD, header_bottom - 2),
@@ -391,7 +410,27 @@ def _draw(day, now, week, reminders, title, battery, select):
     if hidden:
         draw.text((cols[1] + 15, jobs_bottom - 16), f"+{hidden} more", font=small, fill=DARK)
 
+    # ---- left, bottom: the air conditioners (BR-SCR-13)
     events_bottom = bottom
+    units = now_info.get("climate") or []
+    if units:
+        y = bottom - 24 - 18 * len(units[:5]) + 2
+        events_bottom = y - 8
+        draw.line((_PAD, y - 4, _LEFT_W - _PAD, y - 4), fill=LIGHT)
+        draw.text((_PAD, y), "Air con", font=mid, fill=BLACK)
+        y += 24
+        for c in units[:5]:
+            right = f"{round(c['current'])}°" if c.get("current") is not None else ""
+            rw = draw.textlength(right, font=small)
+            draw.text((_LEFT_W - _PAD - rw, y + 1), right, font=small, fill=BLACK)
+            if c.get("on"):
+                draw.rectangle((_PAD, y + 4, _PAD + 8, y + 12), fill=BLACK)
+            else:
+                draw.rectangle((_PAD, y + 4, _PAD + 8, y + 12), outline=BLACK)
+            text = f"{c['name']}: {_climate_text(c)}"
+            draw.text((_PAD + 14, y + 1), _fit(draw, text, small, _LEFT_W - 2 * _PAD - 18 - rw), font=small,
+                      fill=BLACK)
+            y += 18
 
     # ---- left: the day's events and to-dos (BR-SCR-05)
     y = top
@@ -429,6 +468,29 @@ def _draw(day, now, week, reminders, title, battery, select):
             draw.text((_PAD, y), "late" if t.get("overdue") else "", font=small, fill=BLACK)
             draw.text((_PAD + 36, y - 2), _fit(draw, t["title"], body, _LEFT_W - 36 - _PAD), font=body, fill=BLACK)
             y += line_h
+    # ---- left: the rest of the week's events (BR-SCR-14)
+    later = []
+    for d in week:
+        if d["date"] > day["date"]:
+            for ev in d.get("events") or []:
+                if not ev.get("continues"):
+                    later.append((date.fromisoformat(d["date"]), ev))
+    if later and y + 30 + 18 <= events_bottom:
+        y += 8
+        draw.text((_PAD, y), "Later this week", font=mid, fill=BLACK)
+        y += 24
+        for n_l, (when, ev) in enumerate(later):
+            if y + 2 * 18 > events_bottom and n_l < len(later) - 1:
+                draw.text((_PAD, y), f"+{len(later) - n_l} more", font=small, fill=DARK)
+                break
+            label = f"{when.strftime('%a')} {when.day}"
+            if not ev.get("all_day") and ev.get("start"):
+                label += " " + _clock(datetime.fromisoformat(ev["start"]))
+            draw.text((_PAD, y + 1), label, font=small, fill=BLACK)
+            lw = max(54, int(draw.textlength(label, font=small)) + 6)
+            draw.text((_PAD + lw, y), _fit(draw, ev["title"], body, _LEFT_W - _PAD - lw - _PAD), font=body,
+                      fill=BLACK)
+            y += 19
     draw.line((_LEFT_W, top - 2, _LEFT_W, bottom), fill=LIGHT, width=1)
 
     # ---- footer
