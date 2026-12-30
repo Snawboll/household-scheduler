@@ -188,7 +188,8 @@ async def read_past_hours(hass: HomeAssistant, weather: str | None, tz: tzinfo) 
     return model.past_hours(readings, start, now)
 
 
-def read_now(hass: HomeAssistant, weather: str | None, indoor: str | None, climates: list[str]) -> dict[str, Any]:
+def read_now(hass: HomeAssistant, weather: str | None, indoor: str | None, climates: list[str],
+             energy: dict[str, str | None] | None = None) -> dict[str, Any]:
     """BR-SCR-13: the temperature outside (the weather entity's) and inside (the chosen sensor),
     and the chosen climate entities, from their states now. Missing ones are left out."""
 
@@ -204,4 +205,33 @@ def read_now(hass: HomeAssistant, weather: str | None, indoor: str | None, clima
         unit = model.climate_from_state(entity_id, state.state, dict(state.attributes)) if state else None
         if unit:
             units.append(unit)
-    return {"outside": number(weather, "temperature"), "inside": number(indoor), "climate": units}
+    return {"outside": number(weather, "temperature"), "inside": number(indoor), "climate": units,
+            "energy": read_energy(hass, energy or {})}
+
+
+def read_energy(hass: HomeAssistant, chosen: dict[str, str | None]) -> dict[str, Any]:
+    """BR-SCR-15: power used and made, the home battery and the car charger, from the
+    entities chosen in setup. Anything not chosen or not available is None."""
+
+    def state(key: str):
+        entity_id = chosen.get(key)
+        st = hass.states.get(entity_id) if entity_id else None
+        return None if st is None or st.state in ("unavailable", "unknown") else st
+
+    def kw(key: str) -> float | None:
+        st = state(key)
+        return model.kilowatts(st.state, st.attributes.get("unit_of_measurement")) if st else None
+
+    def on(key: str) -> bool | None:
+        st = state(key)
+        return None if st is None else st.state == "on"
+
+    battery = state("home_battery")
+    return {
+        "use_kw": kw("power_use"),
+        "solar_kw": kw("solar_power"),
+        "battery_pct": model.to_float(battery.state) if battery else None,
+        "car_plugged": on("car_plugged_in"),
+        "car_charging": on("car_charging"),
+        "car_kw": kw("car_power"),
+    }

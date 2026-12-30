@@ -136,7 +136,9 @@ async def test_setup_from_the_ui(hass, fakes):  # BR-SET-01
     assert result["type"] is FlowResultType.FORM
     result = await hass.config_entries.flow.async_configure(result["flow_id"], OPTIONS)
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["options"] == {**OPTIONS, "climate": [], "indoor_temperature": None}
+    assert result["options"] == {**OPTIONS, "climate": [], "indoor_temperature": None, "power_use": None,
+                                 "solar_power": None, "home_battery": None, "car_plugged_in": None,
+                                 "car_charging": None, "car_power": None}
     await hass.async_block_till_done()
     # Only once.
     again = await hass.config_entries.flow.async_init(DOMAIN, context={"source": "user"})
@@ -399,6 +401,29 @@ async def test_screen_reads_temperatures_and_air_conditioners(hass, fakes):  # B
     assert [(c["name"], c["mode"], c["target"]) for c in now["climate"]] == [("Hall", "Cool", 21.0)]
     before = hass.states.get("sensor.clayr_screen").state
     hass.states.async_set("climate.hall", "off", {"friendly_name": "Hall"})
+    await hass.async_block_till_done()
+    from pytest_homeassistant_custom_component.common import async_fire_time_changed
+
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=2))
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.clayr_screen").state != before
+
+
+async def test_screen_reads_energy_and_the_car(hass, fakes):  # BR-SCR-15
+    hass.states.async_set("sensor.use", "209", {"unit_of_measurement": "W"})
+    hass.states.async_set("sensor.solar", "3.6", {"unit_of_measurement": "kW"})
+    hass.states.async_set("sensor.store", "unavailable", {})
+    hass.states.async_set("binary_sensor.plugged", "on", {})
+    hass.states.async_set("binary_sensor.charging", "off", {})
+    entry = await _setup(hass, {**OPTIONS, "power_use": "sensor.use", "solar_power": "sensor.solar",
+                                "home_battery": "sensor.store", "car_plugged_in": "binary_sensor.plugged",
+                                "car_charging": "binary_sensor.charging"})
+    energy = entry.runtime_data.now()["energy"]
+    assert energy == {"use_kw": 0.209, "solar_kw": 3.6, "battery_pct": None, "car_plugged": True,
+                      "car_charging": False, "car_kw": None}
+    before = hass.states.get("sensor.clayr_screen").state
+    hass.states.async_set("sensor.use", "1500", {"unit_of_measurement": "W"})  # power alone: no new picture
+    hass.states.async_set("binary_sensor.charging", "on", {})
     await hass.async_block_till_done()
     from pytest_homeassistant_custom_component.common import async_fire_time_changed
 

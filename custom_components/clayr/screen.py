@@ -105,6 +105,10 @@ def screen_data_now(planner) -> dict[str, Any]:
         "outside": None if now["outside"] is None else round(now["outside"]),
         "inside": None if now["inside"] is None else round(now["inside"]),
         "climate": [{**c, "current": None if c["current"] is None else round(c["current"])} for c in now["climate"]],
+        # BR-SCR-15: power changes every few seconds, so only the car and the battery (to 10%)
+        # count; the power figures show whenever the picture is drawn.
+        "car": (now["energy"]["car_plugged"], now["energy"]["car_charging"]),
+        "battery": None if now["energy"]["battery_pct"] is None else round(now["energy"]["battery_pct"], -1),
     }
     return {"day": week[0], "week": week, "reminders": planner.reminders(), "now": rounded}
 

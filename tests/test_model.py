@@ -332,3 +332,11 @@ def test_climate_from_state():  # BR-SCR-13
     off = m.climate_from_state("climate.den", "off", {"fan_mode": "high"})
     assert off["mode"] == "Off" and not off["on"] and off["fan"] is None and off["name"] == "climate.den"
     assert m.climate_from_state("climate.x", "unavailable", {}) is None
+
+
+def test_kilowatts():  # BR-SCR-15
+    from custom_components.clayr import model as m
+
+    assert m.kilowatts("3619", "W") == 3.619
+    assert m.kilowatts("7.2", "kW") == 7.2
+    assert m.kilowatts("x", "W") is None

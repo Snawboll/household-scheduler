@@ -9,6 +9,13 @@ CONF_WEATHER = "weather"
 CONF_PEOPLE = "people"
 CONF_CLIMATE = "climate"
 CONF_INDOOR = "indoor_temperature"
+CONF_POWER_USE = "power_use"
+CONF_SOLAR = "solar_power"
+CONF_BATTERY = "home_battery"
+CONF_CAR_PLUGGED = "car_plugged_in"
+CONF_CAR_CHARGING = "car_charging"
+CONF_CAR_POWER = "car_power"
+ENERGY_KEYS = (CONF_POWER_USE, CONF_SOLAR, CONF_BATTERY, CONF_CAR_PLUGGED, CONF_CAR_CHARGING, CONF_CAR_POWER)
 
 EVENT_UPDATED = f"{DOMAIN}_updated"
 

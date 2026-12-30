@@ -14,10 +14,16 @@ from homeassistant.helpers import selector
 import voluptuous as vol
 
 from .const import (
+    CONF_BATTERY,
     CONF_CALENDARS,
+    CONF_CAR_CHARGING,
+    CONF_CAR_PLUGGED,
+    CONF_CAR_POWER,
     CONF_CLIMATE,
     CONF_INDOOR,
     CONF_PEOPLE,
+    CONF_POWER_USE,
+    CONF_SOLAR,
     CONF_TODO_LISTS,
     CONF_WEATHER,
     DOMAIN,
@@ -51,7 +57,24 @@ def _schema(current: dict[str, Any]) -> vol.Schema:
         (vol.Optional(CONF_INDOOR, default=indoor) if indoor else vol.Optional(CONF_INDOOR)): (
             selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor", device_class="temperature"))
         ),
+        **{_optional(current, key): selector.EntitySelector(selector.EntitySelectorConfig(**config))
+           for key, config in _ENERGY_FIELDS},
     })
+
+
+# BR-SCR-15: the screen's energy line, each entity optional.
+_ENERGY_FIELDS = (
+    (CONF_POWER_USE, {"domain": "sensor", "device_class": "power"}),
+    (CONF_SOLAR, {"domain": "sensor", "device_class": "power"}),
+    (CONF_BATTERY, {"domain": "sensor", "device_class": "battery"}),
+    (CONF_CAR_PLUGGED, {"domain": "binary_sensor"}),
+    (CONF_CAR_CHARGING, {"domain": "binary_sensor"}),
+    (CONF_CAR_POWER, {"domain": "sensor", "device_class": "power"}),
+)
+
+
+def _optional(current: dict[str, Any], key: str) -> vol.Optional:
+    return vol.Optional(key, default=current[key]) if current.get(key) else vol.Optional(key)
 
 
 def _clean(user_input: dict[str, Any]) -> dict[str, Any]:
@@ -62,6 +85,7 @@ def _clean(user_input: dict[str, Any]) -> dict[str, Any]:
         CONF_PEOPLE: list(user_input.get(CONF_PEOPLE) or []),
         CONF_CLIMATE: list(user_input.get(CONF_CLIMATE) or []),
         CONF_INDOOR: user_input.get(CONF_INDOOR) or None,
+        **{key: user_input.get(key) or None for key, _ in _ENERGY_FIELDS},
     }
 
 

@@ -476,6 +476,14 @@ def climate_from_state(entity_id: str, state: str, attrs: dict[str, Any]) -> dic
     }
 
 
+def kilowatts(state: str, unit: str | None) -> float | None:
+    """BR-SCR-15: a power sensor's state in kW (W, kW or MW)."""
+    value = to_float(state)
+    if value is None:
+        return None
+    return value * {"W": 0.001, "kW": 1.0, "MW": 1000.0}.get(unit or "W", 0.001)
+
+
 def _covered(hour: dict[str, Any], forecast: list[dict[str, Any]]) -> bool:
     """A recorded hour the forecast also has (the forecast wins)."""
     return bool(forecast) and hour["time"] >= forecast[0]["time"]

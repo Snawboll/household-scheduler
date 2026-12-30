@@ -300,6 +300,28 @@ def _now_line(info: dict[str, Any]) -> str:
     return ("Now " + ", ".join(parts)) if parts else ""
 
 
+def _kw(value: float) -> str:
+    return f"{value:.1f} kW"
+
+
+def energy_line(e: dict[str, Any]) -> str:
+    """BR-SCR-15: "Using 0.2 kW · Solar 3.6 kW · Battery 22% · Car charging 7.2 kW"."""
+    parts = []
+    if e.get("use_kw") is not None:
+        parts.append(f"Using {_kw(e['use_kw'])}")
+    if e.get("solar_kw") is not None:
+        parts.append(f"Solar {_kw(max(e['solar_kw'], 0.0))}")
+    if e.get("battery_pct") is not None:
+        parts.append(f"Battery {round(e['battery_pct'])}%")
+    if e.get("car_charging"):
+        parts.append("Car charging" + (f" {_kw(e['car_kw'])}" if e.get("car_kw") else ""))
+    elif e.get("car_plugged"):
+        parts.append("Car plugged in, not charging")
+    elif e.get("car_plugged") is False or e.get("car_charging") is False:
+        parts.append("Car not plugged in")
+    return " · ".join(parts)
+
+
 def _climate_text(c: dict[str, Any]) -> str:
     """BR-SCR-13: "Off", "Cool to 21° · fan high", "Auto"."""
     text = c["mode"]
@@ -342,6 +364,10 @@ def _draw(day, now, week, reminders, now_info, title, battery, select):
     line2 = " · ".join(t for t in (now_text, _weather_line(day.get("weather"))) if t)
     draw.text((_PAD, y0 + 30), _fit(draw, line2, body, 450), font=body, fill=BLACK)
     header_bottom = y0 + 56
+    power = energy_line(now_info.get("energy") or {}) if day.get("today") else ""
+    if power:
+        draw.text((_PAD, y0 + 52), _fit(draw, power, body, 455), font=body, fill=BLACK)
+        header_bottom = y0 + 78
     _graph(draw, day.get("hourly") or [], (480, y0 - 4, WIDTH - _PAD, header_bottom - 2),
            now if day.get("today") else None)
     draw.line((0, header_bottom, WIDTH, header_bottom), fill=BLACK, width=2)

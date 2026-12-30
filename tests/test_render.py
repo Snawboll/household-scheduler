@@ -245,3 +245,19 @@ def test_later_this_week_lists_the_coming_days_events(monkeypatch):  # BR-SCR-14
     drawn.clear()
     render.render_day(_day(), now=NOW, week=[_day()])
     assert "Later this week" not in drawn
+
+
+def test_energy_line(monkeypatch):  # BR-SCR-15
+    assert render.energy_line({"use_kw": 0.209, "solar_kw": 3.619, "battery_pct": 22.49,
+                               "car_plugged": False, "car_charging": False}) == \
+        "Using 0.2 kW · Solar 3.6 kW · Battery 22% · Car not plugged in"
+    assert render.energy_line({"car_plugged": True, "car_charging": True, "car_kw": 7.2}) == "Car charging 7.2 kW"
+    assert render.energy_line({"car_plugged": True, "car_charging": False}) == "Car plugged in, not charging"
+    assert render.energy_line({"solar_kw": -0.01}) == "Solar 0.0 kW"
+    assert render.energy_line({}) == ""
+    drawn = _spy(monkeypatch)
+    render.render_day(_day(), now=NOW, now_info={"energy": {"use_kw": 1.5}})
+    assert "Using 1.5 kW" in drawn
+    drawn.clear()
+    render.render_day(dict(_day(), today=False, date="2030-03-05"), now=NOW, now_info={"energy": {"use_kw": 1.5}})
+    assert "Using 1.5 kW" not in drawn  # only on today

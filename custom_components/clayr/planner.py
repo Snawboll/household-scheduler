@@ -21,11 +21,14 @@ from homeassistant.util import dt as dt_util
 from . import model, sources
 from .const import (
     CONF_CALENDARS,
+    CONF_CAR_CHARGING,
+    CONF_CAR_PLUGGED,
     CONF_CLIMATE,
     CONF_INDOOR,
     CONF_PEOPLE,
     CONF_TODO_LISTS,
     CONF_WEATHER,
+    ENERGY_KEYS,
     JOB_DEBOUNCE_SECONDS,
     REFRESH_MINUTES,
 )
@@ -129,7 +132,8 @@ class Planner:
         if entity_id in self.calendars or entity_id in self.todo_lists or entity_id == self.weather:
             self._schedule_refresh()
             return
-        if entity_id in self.climates or entity_id == self.indoor:
+        car = (self.options.get(CONF_CAR_PLUGGED), self.options.get(CONF_CAR_CHARGING))
+        if entity_id in self.climates or entity_id == self.indoor or (entity_id and entity_id in car):
             self._schedule_rebuild()  # BR-SCR-13: the screen shows them
             return
         if entity_id.startswith("person.") or (
@@ -203,7 +207,8 @@ class Planner:
     @callback
     def now(self) -> dict[str, Any]:
         """BR-SCR-13: temperatures and climate entities now."""
-        return sources.read_now(self.hass, self.weather, self.indoor, self.climates)
+        energy = {key: self.options.get(key) for key in ENERGY_KEYS}
+        return sources.read_now(self.hass, self.weather, self.indoor, self.climates, energy)
 
     @callback
     def people(self) -> list[dict[str, Any]]:
