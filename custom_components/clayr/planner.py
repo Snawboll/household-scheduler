@@ -52,6 +52,7 @@ class Planner:
         self._unsubs: list[CALLBACK_TYPE] = []
         self._rebuild_later: CALLBACK_TYPE | None = None
         self._refresh_later: CALLBACK_TYPE | None = None
+        self._wait_started: CALLBACK_TYPE | None = None
 
     # ------------------------------------------------------------ settings
 
@@ -92,7 +93,7 @@ class Planner:
         if self.hass.state is CoreState.running:
             await self.async_refresh_sources()
         else:
-            self._unsubs.append(self.hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STARTED, self._interval_refresh))
+            self._wait_started = self.hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STARTED, self._started)
         self._unsubs.append(async_track_time_interval(
             self.hass, self._interval_refresh, timedelta(minutes=REFRESH_MINUTES)
         ))
@@ -100,8 +101,15 @@ class Planner:
         self._unsubs.append(async_track_time_change(self.hass, self._interval_refresh, hour=0, minute=0, second=5))
         self._unsubs.append(self.hass.bus.async_listen(EVENT_STATE_CHANGED, self._state_changed))
 
+    async def _started(self, _event: Any) -> None:
+        self._wait_started = None  # a one-time listener is gone once it has fired
+        await self.async_refresh_sources()
+
     @callback
     def async_stop(self) -> None:
+        if self._wait_started is not None:
+            self._wait_started()
+            self._wait_started = None
         for unsub in self._unsubs:
             unsub()
         self._unsubs.clear()

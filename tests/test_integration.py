@@ -303,6 +303,20 @@ async def test_first_read_waits_for_home_assistant_to_start(hass, fakes):  # BR-
     assert "calendar.get_events" in fakes.calls
 
 
+async def test_reload_after_start_logs_no_error(hass, fakes, caplog):  # BR-READ-02
+    from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
+    from homeassistant.core import CoreState
+
+    hass.set_state(CoreState.starting)
+    entry = await _setup(hass)
+    hass.set_state(CoreState.running)
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+    await hass.async_block_till_done()
+    await hass.config_entries.async_reload(entry.entry_id)  # as Configure does
+    await hass.async_block_till_done()
+    assert "Unable to remove unknown job listener" not in caplog.text
+
+
 async def test_jobs_are_found_by_their_integration(hass, fakes):  # BR-JOB-01
     from homeassistant.helpers import entity_registry as er
 
