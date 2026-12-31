@@ -79,6 +79,7 @@ def test_layout_two_halves_and_no_jobs(monkeypatch):  # BR-SCR-01
 
 def test_line_under_the_day_can_be_switched(monkeypatch):  # BR-SCR-01
     band = (render.RIGHT + render.DAY_COL, 136, render.RIGHT_END, 147)
+    monkeypatch.setattr(render, "DAY_RULE", False)
     plain = render.render_day(_day(), now=NOW).crop(band).tobytes()
     monkeypatch.setattr(render, "DAY_RULE", True)
     ruled = render.render_day(_day(), now=NOW).crop(band).tobytes()
