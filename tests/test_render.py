@@ -135,7 +135,7 @@ def test_events_todos_and_titles(monkeypatch):  # BR-SCR-05
     assert "Nothing on" in drawn and "No jobs" in drawn
 
 
-def test_esphome_config_pages_days_and_follows_the_screen_sensor():  # BR-SCR-10 BR-SCR-17
+def test_esphome_config_pages_days_and_follows_the_screen_sensor():  # BR-SCR-10
     from pathlib import Path
 
     text = (Path(__file__).parent.parent / "esphome" / "clayr-screen.yaml").read_text()
@@ -146,8 +146,9 @@ def test_esphome_config_pages_days_and_follows_the_screen_sensor():  # BR-SCR-10
     assert "model: seeed-reterminal-e1001" in text and "type: BINARY" in text
     assert "full_update_every:" in text and "epaper_spi.full_update_next" in text
     assert "!secret clayr_screen_url" in text  # the key stays in the owner's secrets
-    assert "action: clayr.screen_done" in text and "attribute: jobs" in text
-    assert '"&select="' in text and "max_length: 600ms" in text and "min_length: 800ms" in text
+    assert "clayr.screen_done" not in text and "select=" not in text  # days only, no job picking
+    assert "id(dark) = !id(dark)" in text and "restore_value: true" in text  # green: colours
+    assert "device_class: battery" in text
 
 
 def _spy(monkeypatch):

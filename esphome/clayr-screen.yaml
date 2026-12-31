@@ -4,20 +4,14 @@
 # picture, so changing the layout needs no reflash. Pins are from Seeed's ESPHome guide
 # for the E1001.
 #
-# Buttons (BR-SCR-10):
-#   on today, a short press of right white highlights the next job, left white the one before;
-#   green marks the highlighted job done (clayr.screen_done), or with nothing highlighted fetches
-#   the picture again; hold a white button for a second for the next or previous day (on another
-#   day a short press does that too). The highlight goes after 30 seconds, and the screen goes
-#   back to today 2 minutes after the last press.
+# Buttons (BR-SCR-10): the white buttons show the previous and next day (today up to 6 days
+# ahead), and the screen goes back to today 2 minutes after the last press; quick presses land
+# on the last day pressed with one redraw. The green button switches between a white
+# background with black text and the reverse; the choice survives a restart.
+# Battery gives an estimated charge from the battery voltage.
 # It fetches a new picture when sensor.clayr_screen changes (at most once every 30 seconds) and
-# every 30 minutes anyway. Button presses redraw the panel partially (about half a second);
-# those scheduled fetches, and every 30th redraw, use the panel's fast full refresh to clear
-# ghosting.
-#
-# In Home Assistant, turn on "Allow the device to perform Home Assistant actions" for this device
-# (Settings > Devices & services > ESPHome > the device > Configure), or the green button can't
-# mark jobs done.
+# every 30 minutes anyway. Day changes redraw the panel partially; those fetches, the colour
+# switch and every 30th redraw use the panel's fast full refresh, to clear ghosting.
 #
 # secrets.yaml needs: wifi_ssid, wifi_password, clayr_screen_api_key (an API encryption key),
 # and clayr_screen_url: the address Clayr's Configure page shows, such as
@@ -41,7 +35,7 @@ esphome:
         - wait_until:
             condition: wifi.connected
             timeout: 60s
-        - script.execute: show_day
+        - script.execute: show_day_full
 
 esp32:
   board: esp32-s3-devkitc-1
@@ -66,29 +60,27 @@ http_request:
   buffer_size_rx: 4096  # the picture downloads in a fraction of the time the default 512 takes
 
 globals:
-  - id: day_offset
+  - id: day_offset  # the day shown: 0 is today, up to 6
     type: int
     initial_value: "0"
-  - id: selected
+  - id: fetched_day  # the day of the picture being fetched
     type: int
     initial_value: "-1"
-  - id: shown_code
-    type: std::string
-    initial_value: '""'
+  - id: dark  # false: white background, black text (as Clayr draws it); true: the reverse
+    type: bool
+    restore_value: true
+    initial_value: "false"
 
 script:
   # Fetch the picture for the day shown; the screen redraws when it arrives.
   - id: show_day
     mode: restart
     then:
+      - lambda: 'id(fetched_day) = id(day_offset);'
       - online_image.set_url:
           id: clayr_day
-          url: !lambda |-
-            std::string url = std::string("${clayr_url}") + "?day=" + to_string(id(day_offset));
-            if (id(day_offset) == 0 && id(selected) >= 0) url += "&select=" + to_string(id(selected));
-            return url;
-      - lambda: 'id(shown_code) = id(clayr_screen).state;'
-  # A fetch with a full refresh, for scheduled and Clayr-driven updates.
+          url: !lambda 'return std::string("${clayr_url}") + "?day=" + to_string(id(day_offset));'
+  # The same with a full refresh, for scheduled and Clayr-driven fetches.
   - id: show_day_full
     mode: restart
     then:
@@ -100,6 +92,20 @@ script:
     then:
       - script.execute: show_day_full
       - delay: 30s
+  # A day button: move now, fetch once the presses stop, so quick presses give one redraw.
+  - id: change_day
+    mode: queued
+    parameters:
+      step: int
+    then:
+      - lambda: 'id(day_offset) = std::max(0, std::min(6, id(day_offset) + step));'
+      - script.execute: fetch_after_presses
+      - script.execute: back_to_today
+  - id: fetch_after_presses
+    mode: restart
+    then:
+      - delay: 300ms
+      - script.execute: show_day
   - id: back_to_today
     mode: restart
     then:
@@ -112,42 +118,6 @@ script:
                 id: day_offset
                 value: "0"
             - script.execute: show_day
-  - id: drop_highlight
-    mode: restart
-    then:
-      - delay: 30s
-      - if:
-          condition:
-            lambda: "return id(selected) >= 0;"
-          then:
-            - globals.set:
-                id: selected
-                value: "-1"
-            - script.execute: show_day
-  # Move the highlight by `step` (wrapping over the jobs today's picture shows).
-  - id: move_highlight
-    mode: queued
-    parameters:
-      step: int
-    then:
-      - lambda: |-
-          int n = (int) id(screen_jobs).state;
-          if (n <= 0) { id(selected) = -1; return; }
-          if (id(selected) < 0) id(selected) = step > 0 ? 0 : n - 1;
-          else id(selected) = ((id(selected) + step) % n + n) % n;
-      - script.execute: show_day
-      - script.execute: drop_highlight
-      - script.execute: back_to_today
-  - id: change_day
-    mode: queued
-    parameters:
-      step: int
-    then:
-      - lambda: |-
-          id(day_offset) = std::max(0, std::min(6, id(day_offset) + step));
-          id(selected) = -1;
-      - script.execute: show_day
-      - script.execute: back_to_today
 
 interval:
   - interval: 30min
@@ -168,42 +138,16 @@ binary_sensor:
       number: GPIO5
       mode: INPUT_PULLUP
       inverted: true
-    on_click:
-      - min_length: 20ms
-        max_length: 600ms
-        then:
-          - if:
-              condition:
-                lambda: "return id(day_offset) == 0;"
-              then:
-                - script.execute: { id: move_highlight, step: -1 }
-              else:
-                - script.execute: { id: change_day, step: -1 }
-      - min_length: 800ms
-        max_length: 5s
-        then:
-          - script.execute: { id: change_day, step: -1 }
+    on_press:
+      - script.execute: { id: change_day, step: -1 }
   - platform: gpio
     name: Right button
     pin:
       number: GPIO4
       mode: INPUT_PULLUP
       inverted: true
-    on_click:
-      - min_length: 20ms
-        max_length: 600ms
-        then:
-          - if:
-              condition:
-                lambda: "return id(day_offset) == 0;"
-              then:
-                - script.execute: { id: move_highlight, step: 1 }
-              else:
-                - script.execute: { id: change_day, step: 1 }
-      - min_length: 800ms
-        max_length: 5s
-        then:
-          - script.execute: { id: change_day, step: 1 }
+    on_press:
+      - script.execute: { id: change_day, step: 1 }
   - platform: gpio
     name: Green button
     pin:
@@ -212,21 +156,10 @@ binary_sensor:
       inverted: true
       ignore_strapping_warning: true  # Seeed wires the green button here
     on_press:
-      - if:
-          condition:
-            lambda: "return id(day_offset) == 0 && id(selected) >= 0;"
-          then:
-            # BR-SCR-17: Done on the highlighted job, if the picture is still current.
-            - homeassistant.action:
-                action: clayr.screen_done
-                data:
-                  select: !lambda "return to_string(id(selected));"
-                  shown: !lambda "return id(shown_code);"
-            - globals.set:
-                id: selected
-                value: "-1"
-            - delay: 1s
-      - script.execute: show_day
+      # Switch the background and redraw the picture already held, with no new download.
+      - lambda: 'id(dark) = !id(dark);'
+      - epaper_spi.full_update_next: epaper
+      - component.update: epaper
 
 output:
   - platform: gpio
@@ -234,17 +167,35 @@ output:
     id: battery_enable
 
 sensor:
-  - platform: homeassistant
-    id: screen_jobs
-    entity_id: sensor.clayr_screen
-    attribute: jobs
   - platform: adc
+    id: battery_voltage
     name: Battery voltage
     pin: GPIO1
     attenuation: 12db
     update_interval: 60s
     filters:
       - multiply: 2.0
+  # An estimate from the voltage on a typical Li-ion curve, smoothed over 10 minutes. On USB
+  # the charger holds the voltage up, so it reads near full until the cable comes out.
+  - platform: copy
+    source_id: battery_voltage
+    name: Battery
+    device_class: battery
+    state_class: measurement
+    unit_of_measurement: "%"
+    accuracy_decimals: 0
+    filters:
+      - sliding_window_moving_average:
+          window_size: 10
+          send_every: 1
+      - lambda: |-
+          static const float v[] = {3.30, 3.50, 3.61, 3.67, 3.71, 3.75, 3.79, 3.85, 3.92, 4.00, 4.10, 4.20};
+          static const float p[] = {0, 5, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100};
+          if (x <= v[0]) return 0.0f;
+          for (int i = 1; i < 12; i++) {
+            if (x <= v[i]) return p[i - 1] + (p[i] - p[i - 1]) * (x - v[i - 1]) / (v[i] - v[i - 1]);
+          }
+          return 100.0f;
 
 spi:
   clk_pin: GPIO7
@@ -256,9 +207,17 @@ image:
     url: ${clayr_url}
     format: PNG
     type: BINARY
+    buffer_size: 16384  # Clayr's picture is about 14 KB; the 64 KB default leaves too little memory
     update_interval: never
     on_download_finished:
-      - component.update: epaper
+      # A day button pressed during the download: fetch that day instead of drawing this one.
+      - if:
+          condition:
+            lambda: "return id(fetched_day) != id(day_offset);"
+          then:
+            - script.execute: show_day
+          else:
+            - component.update: epaper
     on_error:
       - logger.log: "Couldn't fetch Clayr's picture"
 
@@ -268,5 +227,10 @@ display:
     model: seeed-reterminal-e1001
     full_update_every: 30
     update_interval: never
+    # This driver draws the picture's "on" pixels white, so white mode swaps them back.
     lambda: |-
-      it.image(0, 0, id(clayr_day));
+      if (id(dark)) {
+        it.image(0, 0, id(clayr_day));
+      } else {
+        it.image(0, 0, id(clayr_day), COLOR_OFF, COLOR_ON);
+      }
