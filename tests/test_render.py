@@ -125,7 +125,7 @@ def test_events_todos_and_titles(monkeypatch):  # BR-SCR-05
     assert "Nothing on" in drawn and "No jobs" in drawn
 
 
-def test_esphome_config_pages_days_and_follows_the_screen_sensor():  # BR-SCR-10
+def test_esphome_config_pages_days_and_follows_the_screen_sensor():  # BR-SCR-10 BR-SCR-18
     from pathlib import Path
 
     text = (Path(__file__).parent.parent / "esphome" / "clayr-screen.yaml").read_text()
@@ -139,6 +139,10 @@ def test_esphome_config_pages_days_and_follows_the_screen_sensor():  # BR-SCR-10
     assert "clayr.screen_done" not in text and "select=" not in text  # days only, no job picking
     assert "id(dark) = !id(dark)" in text and "restore_value: true" in text  # green: colours
     assert "device_class: battery" in text
+    # battery mode: sleeps, wakes on the clock or any button, and can be held awake
+    assert "deep_sleep.enter" in text and "esp32_ext1_wakeup" in text and "mode: ANY_LOW" in text
+    assert "input_boolean.dark_mirror_stay_awake" in text and "output.turn_off: battery_enable" in text
+    assert 'update_minutes: "30"' in text and 'day_start: "6"' in text and 'day_end: "22"' in text
 
 
 def _spy(monkeypatch):

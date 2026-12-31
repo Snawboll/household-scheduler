@@ -1,4 +1,4 @@
-# Clayr on a Seeed reTerminal E1001 (7.5" black-and-white e-paper, ESP32-S3), powered by USB.
+# Clayr on a Seeed reTerminal E1001 (7.5" black-and-white e-paper, ESP32-S3), on its battery.
 #
 # The screen shows Clayr's picture of the day (BR-SCR) and nothing else. Clayr draws the
 # picture, so changing the layout needs no reflash. Pins are from Seeed's ESPHome guide
@@ -9,8 +9,13 @@
 # on the last day pressed with one redraw. The green button switches between a white
 # background with black text and the reverse; the choice survives a restart.
 # Battery gives an estimated charge from the battery voltage.
-# It fetches a new picture when sensor.clayr_screen changes (at most once every 30 seconds) and
-# every 30 minutes anyway. Day changes redraw the panel partially; those fetches, the colour
+# Battery mode (BR-SCR-18): it sleeps between updates and wakes on the clock (every
+# ${update_minutes} minutes from ${day_start}:00 to ${day_end}:00, then once at ${day_start}:00)
+# or on any button. A timer wake fetches, draws and sleeps; a button wake does that button's job
+# and stays awake ${awake_after_press} after the last press, then goes back to today and sleeps.
+# Turn on input_boolean.dark_mirror_stay_awake in Home Assistant to keep it awake, such as on USB
+# power or for an update over Wi-Fi; it is read on every wake. While awake it fetches a new
+# picture when sensor.clayr_screen changes (at most once every 30 seconds) and every 30 minutes. Day changes redraw the panel partially; those fetches, the colour
 # switch and every 30th redraw use the panel's fast full refresh, to clear ghosting.
 #
 # secrets.yaml needs: wifi_ssid, wifi_password, clayr_screen_api_key (an API encryption key),
@@ -22,6 +27,10 @@ substitutions:
   name: clayr-screen
   friendly_name: Clayr screen
   clayr_url: !secret clayr_screen_url
+  update_minutes: "30"   # wake for a new picture this often during the day
+  day_start: "6"         # first update of the day, hour (local time)
+  day_end: "22"          # last update of the day, hour; it then sleeps until day_start
+  awake_after_press: 2min
 
 esphome:
   name: ${name}
@@ -32,10 +41,28 @@ esphome:
         - output.turn_on: battery_enable
     - priority: -100
       then:
+        - component.update: battery_voltage
         - wait_until:
-            condition: wifi.connected
-            timeout: 60s
-        - script.execute: show_day_full
+            condition:
+              api.connected:
+            timeout: 30s
+        - delay: 500ms  # Home Assistant's states, the stay-awake switch among them, arrive
+        - lambda: 'id(ready) = true;'
+        # The press that woke it does its job: right shows tomorrow, left stays on today, green
+        # switches the colours. A wake by the clock or a restart fetches, draws and sleeps.
+        - if:
+            condition:
+              lambda: "return id(wake_pin) != 0;"
+            then:
+              - lambda: |-
+                  if (id(wake_pin) == 4) id(day_offset) = 1;
+                  if (id(wake_pin) == 3) id(dark) = !id(dark);
+              - script.execute: show_day_full
+              - script.execute: back_to_today
+              - script.execute: sleep_later
+            else:
+              - script.execute: show_day_full
+              - script.execute: sleep_when_drawn
 
 esp32:
   board: esp32-s3-devkitc-1
@@ -70,13 +97,42 @@ globals:
     type: bool
     restore_value: true
     initial_value: "false"
+  - id: wake_pin  # the button that woke it from sleep (3, 4 or 5), 0 for the clock or a restart
+    type: int
+    initial_value: "0"
+  - id: ready  # boot has finished its own fetch
+    type: bool
+    initial_value: "false"
+  - id: drawn  # the last fetch has been drawn
+    type: bool
+    initial_value: "false"
+
+time:
+  - platform: homeassistant
+    id: ha_time
+    timezone: Australia/Sydney
+
+deep_sleep:
+  id: sleeper
+  esp32_ext1_wakeup:
+    mode: ANY_LOW
+    pins:
+      - pin: { number: GPIO5, mode: INPUT_PULLUP, allow_other_uses: true }
+        on_wake:
+          - lambda: 'id(wake_pin) = 5;'
+      - pin: { number: GPIO4, mode: INPUT_PULLUP, allow_other_uses: true }
+        on_wake:
+          - lambda: 'id(wake_pin) = 4;'
+      - pin: { number: GPIO3, mode: INPUT_PULLUP, allow_other_uses: true, ignore_strapping_warning: true }
+        on_wake:
+          - lambda: 'id(wake_pin) = 3;'
 
 script:
   # Fetch the picture for the day shown; the screen redraws when it arrives.
   - id: show_day
     mode: restart
     then:
-      - lambda: 'id(fetched_day) = id(day_offset);'
+      - lambda: 'id(fetched_day) = id(day_offset); id(drawn) = false;'
       - online_image.set_url:
           id: clayr_day
           url: !lambda 'return std::string("${clayr_url}") + "?day=" + to_string(id(day_offset));'
@@ -101,6 +157,7 @@ script:
       - lambda: 'id(day_offset) = std::max(0, std::min(6, id(day_offset) + step));'
       - script.execute: fetch_after_presses
       - script.execute: back_to_today
+      - script.execute: sleep_later
   - id: fetch_after_presses
     mode: restart
     then:
@@ -109,7 +166,7 @@ script:
   - id: back_to_today
     mode: restart
     then:
-      - delay: 2min
+      - delay: ${awake_after_press}
       - if:
           condition:
             lambda: "return id(day_offset) != 0;"
@@ -118,6 +175,57 @@ script:
                 id: day_offset
                 value: "0"
             - script.execute: show_day
+
+  # Awake after a press: once the presses stop, back to today, draw it, then sleep.
+  - id: sleep_later
+    mode: restart
+    then:
+      - delay: ${awake_after_press}
+      - if:
+          condition:
+            lambda: "return id(day_offset) != 0;"
+          then:
+            - globals.set:
+                id: day_offset
+                value: "0"
+            - script.execute: show_day
+      - script.execute: sleep_when_drawn
+  # Sleep once the picture is on the panel, unless Home Assistant asks it to stay awake.
+  - id: sleep_when_drawn
+    mode: restart
+    then:
+      - wait_until:
+          condition:
+            lambda: "return id(drawn);"
+          timeout: 60s
+      - delay: 200ms
+      - wait_until:
+          condition:
+            and:
+              - lambda: "return id(drawn);"
+              - not:
+                  epaper_spi.is_updating: epaper
+          timeout: 30s
+      - if:
+          condition:
+            binary_sensor.is_on: stay_awake
+          then:
+            - logger.log: "Staying awake: input_boolean.dark_mirror_stay_awake is on"
+          else:
+            - output.turn_off: battery_enable
+            - deep_sleep.enter:
+                id: sleeper
+                sleep_duration: !lambda |-
+                  // Until the next update: every update_minutes in the day, else the next day_start.
+                  const int every = ${update_minutes}, start = ${day_start}, end = ${day_end};
+                  auto now = id(ha_time).now();
+                  if (!now.is_valid()) return (uint32_t) every * 60 * 1000;
+                  int mins = now.hour * 60 + now.minute;
+                  int next = (mins / every + 1) * every;
+                  if (next < start * 60) next = start * 60;
+                  if (next > end * 60) next = 24 * 60 + start * 60;
+                  int secs = (next - mins) * 60 - now.second;
+                  return (uint32_t) std::max(secs, 30) * 1000;
 
 interval:
   - interval: 30min
@@ -129,15 +237,33 @@ text_sensor:
     id: clayr_screen
     entity_id: sensor.clayr_screen
     on_value:
-      - script.execute: show_day_soon
+      - if:
+          condition:
+            lambda: "return id(ready);"
+          then:
+            - script.execute: show_day_soon
 
 binary_sensor:
+  - platform: homeassistant
+    id: stay_awake
+    entity_id: input_boolean.dark_mirror_stay_awake
+    on_release:
+      # Switched off while it stays awake: sleep, unless a press is keeping it awake anyway.
+      - if:
+          condition:
+            and:
+              - lambda: "return id(ready);"
+              - not:
+                  script.is_running: sleep_later
+          then:
+            - script.execute: sleep_when_drawn
   - platform: gpio
     name: Left button
     pin:
       number: GPIO5
       mode: INPUT_PULLUP
       inverted: true
+      allow_other_uses: true
     on_press:
       - script.execute: { id: change_day, step: -1 }
   - platform: gpio
@@ -146,6 +272,7 @@ binary_sensor:
       number: GPIO4
       mode: INPUT_PULLUP
       inverted: true
+      allow_other_uses: true
     on_press:
       - script.execute: { id: change_day, step: 1 }
   - platform: gpio
@@ -155,11 +282,13 @@ binary_sensor:
       mode: INPUT_PULLUP
       inverted: true
       ignore_strapping_warning: true  # Seeed wires the green button here
+      allow_other_uses: true
     on_press:
       # Switch the background and redraw the picture already held, with no new download.
       - lambda: 'id(dark) = !id(dark);'
       - epaper_spi.full_update_next: epaper
       - component.update: epaper
+      - script.execute: sleep_later
 
 output:
   - platform: gpio
@@ -218,6 +347,7 @@ image:
             - script.execute: show_day
           else:
             - component.update: epaper
+            - lambda: 'id(drawn) = true;'
     on_error:
       - logger.log: "Couldn't fetch Clayr's picture"
 

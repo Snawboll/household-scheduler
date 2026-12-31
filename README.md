@@ -43,10 +43,12 @@ Clayr also draws today (or a day ahead) as an 800x480 black-and-white picture fo
 e-paper screen such as the Seeed reTerminal E1001. Configure shows the picture's address,
 which has its own random key and works only on your local network; add `?day=1` to
 `?day=6` for days ahead. `esphome/clayr-screen.yaml` is a ready ESPHome config for the
-reTerminal on USB power: put the address in your ESPHome secrets as `clayr_screen_url`,
+reTerminal: put the address in your ESPHome secrets as `clayr_screen_url`,
 flash it, and add the device to Home Assistant. Its white buttons show the previous and next
-day, and the green one switches between a white and a black background. It fetches a new
-picture when `sensor.clayr_screen` changes.
+day, and the green one switches between a white and a black background. On battery it sleeps
+between updates (every 30 minutes from 6am to 10pm) and any button wakes it; create
+`input_boolean.dark_mirror_stay_awake` in Home Assistant and turn it on to keep it awake, for
+USB power or an update over Wi-Fi.
 
 On today the picture can also show the temperature now, energy (power used, solar, the home
 battery and a car charger) and a ducted air conditioner with zones. Pick the entities in
