@@ -143,7 +143,8 @@ def test_esphome_config_pages_days_and_follows_the_screen_sensor():  # BR-SCR-10
     assert '"?day="' in text
     for pin in ("GPIO3", "GPIO4", "GPIO5"):  # the three buttons
         assert f"number: {pin}" in text
-    assert "model: 7.50inv2" in text and "type: BINARY" in text
+    assert "model: seeed-reterminal-e1001" in text and "type: BINARY" in text
+    assert "full_update_every:" in text and "epaper_spi.full_update_next" in text
     assert "!secret clayr_screen_url" in text  # the key stays in the owner's secrets
     assert "action: clayr.screen_done" in text and "attribute: jobs" in text
     assert '"&select="' in text and "max_length: 600ms" in text and "min_length: 800ms" in text

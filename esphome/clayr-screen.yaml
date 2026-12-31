@@ -11,7 +11,9 @@
 #   day a short press does that too). The highlight goes after 30 seconds, and the screen goes
 #   back to today 2 minutes after the last press.
 # It fetches a new picture when sensor.clayr_screen changes (at most once every 30 seconds) and
-# every 30 minutes anyway.
+# every 30 minutes anyway. Button presses redraw the panel partially (about half a second);
+# those scheduled fetches, and every 30th redraw, use the panel's fast full refresh to clear
+# ghosting.
 #
 # In Home Assistant, turn on "Allow the device to perform Home Assistant actions" for this device
 # (Settings > Devices & services > ESPHome > the device > Configure), or the green button can't
@@ -61,6 +63,7 @@ ota:
 
 http_request:
   timeout: 20s
+  buffer_size_rx: 4096  # the picture downloads in a fraction of the time the default 512 takes
 
 globals:
   - id: day_offset
@@ -85,12 +88,17 @@ script:
             if (id(day_offset) == 0 && id(selected) >= 0) url += "&select=" + to_string(id(selected));
             return url;
       - lambda: 'id(shown_code) = id(clayr_screen).state;'
-      - component.update: clayr_day
+  # A fetch with a full refresh, for scheduled and Clayr-driven updates.
+  - id: show_day_full
+    mode: restart
+    then:
+      - epaper_spi.full_update_next: epaper
+      - script.execute: show_day
   # Clayr's days changed: fetch again, but no more than once every 30 seconds.
   - id: show_day_soon
     mode: single
     then:
-      - script.execute: show_day
+      - script.execute: show_day_full
       - delay: 30s
   - id: back_to_today
     mode: restart
@@ -144,7 +152,7 @@ script:
 interval:
   - interval: 30min
     then:
-      - script.execute: show_day
+      - script.execute: show_day_full
 
 text_sensor:
   - platform: homeassistant
@@ -217,7 +225,7 @@ binary_sensor:
             - globals.set:
                 id: selected
                 value: "-1"
-            - delay: 2s
+            - delay: 1s
       - script.execute: show_day
 
 output:
@@ -255,18 +263,10 @@ image:
       - logger.log: "Couldn't fetch Clayr's picture"
 
 display:
-  - platform: waveshare_epaper
+  - platform: epaper_spi
     id: epaper
-    model: 7.50inv2
-    cs_pin: GPIO10
-    dc_pin: GPIO11
-    reset_pin:
-      number: GPIO12
-      inverted: false
-    busy_pin:
-      number: GPIO13
-      inverted: true
+    model: seeed-reterminal-e1001
+    full_update_every: 30
     update_interval: never
-    # If the picture comes out inverted, use: it.image(0, 0, id(clayr_day), COLOR_OFF, COLOR_ON);
     lambda: |-
       it.image(0, 0, id(clayr_day));
