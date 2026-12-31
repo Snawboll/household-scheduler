@@ -72,18 +72,17 @@ def test_layout_two_halves_and_no_jobs(monkeypatch):  # BR-SCR-01
     assert "Monday" in drawn and "4 March" in drawn
     assert "Mop" not in drawn and "Bins" not in drawn and "Renew rego" not in drawn  # no jobs or to-dos
     assert render._font(20).getname()[0] == "Inter"  # the shipped font loads
-    assert img.getpixel((render.DIVIDER_X, 300)) == 0  # the line down the middle
-    assert 0 not in img.crop((render.MARGIN, 74, render.RIGHT_END, 90)).tobytes()  # no line under the days
+    assert img.getpixel((render.DIVIDER_X, 300)) == 0 and img.getpixel((render.DIVIDER_X + 1, 300)) == 255  # 1 px
+    assert img.getpixel((400, render.RULE_Y)) == 0 and img.getpixel((400, render.RULE_Y + 1)) == 255  # under the days
+    assert 0 not in img.crop((render.MARGIN, render.RULE_Y + 2, render.RIGHT_END, 94)).tobytes()  # no other lines
 
 
 def test_line_under_the_day_can_be_switched(monkeypatch):  # BR-SCR-01
-    band = (render.RIGHT + render.DAY_COL, 134, render.RIGHT_END, 150)
+    band = (render.RIGHT + render.DAY_COL, 136, render.RIGHT_END, 147)
     plain = render.render_day(_day(), now=NOW).crop(band).tobytes()
-    monkeypatch.setattr(render, "DAY_RULE", "solid")
-    solid = render.render_day(_day(), now=NOW).crop(band).tobytes()
-    monkeypatch.setattr(render, "DAY_RULE", "dots")
-    dots = render.render_day(_day(), now=NOW).crop(band).tobytes()
-    assert 0 not in plain and solid.count(0) > dots.count(0) > 0
+    monkeypatch.setattr(render, "DAY_RULE", True)
+    ruled = render.render_day(_day(), now=NOW).crop(band).tobytes()
+    assert 0 not in plain and ruled.count(0) >= band[2] - band[0] - 2
 
 
 def test_falls_back_to_pillows_font_without_inter(monkeypatch):  # BR-SCR-01

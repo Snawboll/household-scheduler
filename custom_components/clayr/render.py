@@ -7,7 +7,7 @@ integration hands in the day and the time.
 
 The picture (BR-SCR-01): the week along the top (BR-SCR-12); on the left the weekday, the
 date, the weather (BR-SCR-19), a black bar when the weather will change (BR-SCR-20) and the
-day's temperatures (BR-SCR-03); one line down the middle; on the right the day's events
+day's temperatures (BR-SCR-03); a line under the tiles and one down the middle; on the right the day's events
 (BR-SCR-05), the coming days' events (BR-SCR-14) and the next reminders (BR-SCR-11). Text is
 Inter (fonts/), with Pillow's own font if it can't be loaded.
 """
@@ -31,7 +31,8 @@ BLACK, WHITE = 0, 255
 MARGIN = 20
 TILE_TOP, TILE_BOTTOM, TILE_PAD = 10, 70, 10
 LEFT_END = 316          # the left half's right edge
-DIVIDER_X = 341         # the one line down the middle, 2 px
+RULE_Y = 83             # a 1 px line under the day tiles
+DIVIDER_X = 341         # a 1 px line down the middle
 DIVIDER_TOP, DIVIDER_BOTTOM = 100, 464
 RIGHT = 366             # the right half's left edge
 RIGHT_END = WIDTH - MARGIN
@@ -44,7 +45,7 @@ GRAPH_TOP, GRAPH_TOP_UNDER_BAR, GRAPH_BOTTOM = 290, 336, 440
 LIST_TOP, LIST_SIZE, LIST_ROW = 98, 28, 37
 DAY_COL = 102           # from a day's name to its events
 AFTER_SHOWN, BETWEEN_DAYS = 10, 8
-DAY_RULE = "none"       # under the shown day's events: "none", "solid" (1 px) or "dots"
+DAY_RULE = False        # a 1 px line under the shown day's events
 REMINDER_SIZE, REMINDER_WHO_SIZE, REMINDER_ROW = 24, 20, 33
 REMINDERS_BOTTOM = 466
 MAX_REMINDERS = 2
@@ -352,13 +353,11 @@ def _right_half(img: Image.Image, draw: ImageDraw.ImageDraw, day: dict[str, Any]
             mid = y - LIST_ROW + LIST_SIZE * 0.62
             draw.line((x + DAY_COL, mid, x + DAY_COL + draw.textlength(_fit(draw, title, bold, end - x - DAY_COL - 80),
                                                                        font=bold), mid), fill=BLACK, width=2)
-    rule_y = y + AFTER_SHOWN // 2 - 1
-    if DAY_RULE == "solid":
-        draw.line((x, rule_y, end, rule_y), fill=BLACK, width=1)
-    elif DAY_RULE == "dots":
-        for dx in range(x, end, 4):
-            draw.point((dx, rule_y), fill=BLACK)
-    y += AFTER_SHOWN
+    if DAY_RULE:
+        draw.line((x, y + 8, end, y + 8), fill=BLACK, width=1)
+        y += 17
+    else:
+        y += AFTER_SHOWN
     # The coming days (BR-SCR-14): whole days only, the furthest dropped first.
     for i, (d, evs) in enumerate(coming_days(day, week)):
         gap = BETWEEN_DAYS if i else 0
@@ -566,7 +565,8 @@ def render_day(
     draw = ImageDraw.Draw(img)
     draw.fontmode = "1"  # no anti-aliasing: the screen has no greys
     _tiles(img, draw, week or [], day["date"])
-    draw.line((DIVIDER_X, DIVIDER_TOP, DIVIDER_X, DIVIDER_BOTTOM), fill=BLACK, width=2)
+    draw.line((MARGIN, RULE_Y, WIDTH - MARGIN, RULE_Y), fill=BLACK, width=1)
+    draw.line((DIVIDER_X, DIVIDER_TOP, DIVIDER_X, DIVIDER_BOTTOM), fill=BLACK, width=1)
     _left_half(img, draw, day, now, now_info or {})
     _right_half(img, draw, day, now, week or [], reminders or [])
     return img.point(lambda v: BLACK if v < 128 else WHITE)
