@@ -112,7 +112,7 @@ def _rainy(day, hours, mm=1.0, condition="rainy"):
     return day
 
 
-def test_graph_dots_the_past_and_marks_now(monkeypatch):  # BR-SCR-03
+def test_graph_thin_past_thick_ahead_and_marks_now(monkeypatch):  # BR-SCR-03
     graph = (render.RIGHT, render.BAR_TOP, render.RIGHT_END, render.GRAPH_BOTTOM + 30)
     drawn = _spy(monkeypatch)
     img = render.render_day(_day(), now=NOW, now_info={"outside": 26.4})
@@ -126,6 +126,22 @@ def test_graph_dots_the_past_and_marks_now(monkeypatch):  # BR-SCR-03
     assert not any(t.startswith("Now") for t in drawn)  # another day: no dot
     blank = render.render_day(_day(hourly=[]), now=NOW)
     assert 0 not in blank.crop((render.RIGHT, render.BAR_TOP, render.RIGHT_END, render.GRAPH_BOTTOM)).tobytes()
+
+
+def test_past_hours_are_a_thin_line():  # BR-SCR-03
+    flat = _day(hourly=[{"time": f"2030-03-04T{h:02d}:00:00+10:00", "temp": 20, "past": h < 15} for h in range(24)])
+    img = render.render_day(flat, now=NOW, week=[flat])
+    top, bottom = render.BAR_TOP, render.GRAPH_BOTTOM
+
+    def ink(x):
+        return img.crop((x, top, x + 1, bottom)).tobytes().count(0)
+
+    past = [ink(x) for x in range(render.RIGHT + 10, render.RIGHT + 120, 7)]  # midnight to about 8am
+    ahead = [ink(x) for x in range(render.RIGHT_END - 60, render.RIGHT_END - 20, 7)]  # about 8pm to 10pm
+    assert all(1 <= n <= 2 for n in past)  # unbroken and 1 px
+    assert all(n >= 4 for n in ahead)
+    other = render.render_day(dict(flat, today=False, date="2030-03-05"), now=NOW)
+    assert other.crop((render.RIGHT + 50, top, render.RIGHT + 51, bottom)).tobytes().count(0) >= 4  # thick all day
 
 
 def test_graph_shades_the_rain():  # BR-SCR-03

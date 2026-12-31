@@ -413,19 +413,6 @@ def _hours(day: dict[str, Any]) -> list[tuple[float, float, bool]]:
     return sorted(points)
 
 
-def _dotted(draw: ImageDraw.ImageDraw, path: list[tuple[float, float]]) -> None:
-    """A dotted line: a 3x3 dot every 6 pixels along the path."""
-    walked = 0.0
-    for a, b in pairwise(path):
-        length = math.dist(a, b)
-        steps = max(1, int(length))
-        for i in range(steps):
-            if walked % 6 < 1:
-                px, py = a[0] + (b[0] - a[0]) * i / steps, a[1] + (b[1] - a[1]) * i / steps
-                draw.rectangle((px - 1, py - 1, px + 1, py + 1), fill=BLACK)
-            walked += length / steps
-
-
 def _hits(box: tuple[float, float, float, float], path: list[tuple[float, float]]) -> bool:
     """Whether the path passes through the box."""
     x0, y0, x1, y1 = box
@@ -473,7 +460,7 @@ def now_label_box(day: dict[str, Any], now: datetime, now_temp: float | None,
 def _graph(draw: ImageDraw.ImageDraw, day: dict[str, Any], now: datetime | None, now_temp: float | None,
            top: float, bottom: float) -> tuple[float, ...] | None:
     """BR-SCR-03: the whole day's temperature, midnight to midnight, with only time labels:
-    dotted for the hours gone, solid for the hours ahead, the hours with rain shaded under
+    a thin line for the hours gone, a thick one for the hours ahead, the hours with rain shaded under
     the line, and on today a dot at now with "Now 26°", kept clear of the line. Returns where
     that label went."""
     x0, x1, y0, y1 = RIGHT, RIGHT_END, top, bottom
@@ -515,7 +502,7 @@ def _graph(draw: ImageDraw.ImageDraw, day: dict[str, Any], now: datetime | None,
     past = [xy(h, t) for h, t in before] + [dot]
     ahead = [dot] + [xy(h, t) for h, t in after]
     if len(past) > 1:
-        _dotted(draw, past)
+        draw.line(past, fill=BLACK, width=1)
     if len(ahead) > 1:
         draw.line(ahead, fill=BLACK, width=4, joint="curve")
     draw.ellipse((dot[0] - 6, dot[1] - 6, dot[0] + 6, dot[1] + 6), fill=BLACK)
