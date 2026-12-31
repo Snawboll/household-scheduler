@@ -5,11 +5,11 @@ black-and-white e-paper screen (ESPHome drives it in black and white only): ever
 is black or white and text isn't anti-aliased. Nothing here reads Home Assistant; the
 integration hands in the day and the time.
 
-The picture (BR-SCR-01): the week along the top (BR-SCR-12); on the left the weekday, the
-date, the weather (BR-SCR-19), a black bar when the weather will change (BR-SCR-20) and the
-day's temperatures (BR-SCR-03); a line under the tiles and one down the middle; on the right the day's events
-(BR-SCR-05), the coming days' events (BR-SCR-14) and the next reminders (BR-SCR-11). Text is
-Inter (fonts/), with Pillow's own font if it can't be loaded.
+The picture (BR-SCR-01): the week along the top (BR-SCR-12); on the left the weekday and the
+date, the day's events (BR-SCR-05), a line, and the coming days' events (BR-SCR-14); on the
+right the weather (BR-SCR-19), a black bar when the weather will change (BR-SCR-20), the day's
+temperatures (BR-SCR-03) and the next reminders (BR-SCR-11). Text is DejaVu Sans (fonts/),
+with Pillow's own font if it can't be loaded.
 """
 
 from __future__ import annotations
@@ -27,41 +27,43 @@ from PIL import Image, ImageDraw, ImageFont
 WIDTH, HEIGHT = 800, 480
 BLACK, WHITE = 0, 255
 
-# ---- layout
+# ---- layout. Sizes are given as designed and drawn at FONT_SCALE of that.
+FONT_SCALE = 0.92
 MARGIN = 20
 TILE_TOP, TILE_BOTTOM, TILE_PAD = 10, 70, 10
-LEFT_END = 316          # the left half's right edge
-RULE_Y = 83             # a 1 px line under the day tiles
-DIVIDER_X = 341         # a 1 px line down the middle
-DIVIDER_TOP, DIVIDER_BOTTOM = 100, 464
-RIGHT = 366             # the right half's left edge
-RIGHT_END = WIDTH - MARGIN
-# Left: the day and its weather.
-WEEKDAY_SIZE, DATE_SIZE = 40, 24
-ICON_SIZE, TOP_SIZE, TOP_NOTE_SIZE = 66, 52, 20
-BAR_TOP, BAR_BOTTOM, BAR_SIZE = 276, 314, 24
-GRAPH_TOP, GRAPH_TOP_UNDER_BAR, GRAPH_BOTTOM = 290, 336, 440
-# Right: one list, then the reminders.
-LIST_TOP, LIST_SIZE, LIST_ROW = 98, 28, 37
-DAY_COL = 102           # from a day's name to its events
-AFTER_SHOWN, BETWEEN_DAYS = 10, 8
-DAY_RULE = True         # a 1 px line under the shown day's events
-REMINDER_SIZE, REMINDER_WHO_SIZE, REMINDER_ROW = 24, 20, 33
-REMINDERS_BOTTOM = 466
+# Left: the day and its events.
+LEFT, LEFT_END = 20, 392
+WEEKDAY_SIZE, WEEKDAY_BASE = 40, 121
+DATE_SIZE, DATE_BASE = 22, 148
+EVENT_SIZE, TIME_SIZE, ROW = 26, 19, 36
+FIRST_EVENT_BASE = 190
+TIME_COL = 94           # from the left edge to an event's name
+MAX_DAY_ROWS = 4
+COMING_ROW, BETWEEN_DAYS = 34, 10
+LIST_BOTTOM = 462       # the lowest a coming row's baseline may sit
+# Right: the weather and the reminders.
+RIGHT, RIGHT_END = 440, 780
+ICON_SIZE, ICON_TOP = 62, 93
+TOP_SIZE, TOP_BASE, NOTE_SIZE = 52, 142, 20
+BAR_TOP, BAR_H, BAR_SIZE = 172, 36, 24
+GRAPH_BOTTOM = 440
+REMINDER_SIZE, REMINDER_WHO_SIZE, REMINDER_ROW = 22, 18, 32
+LAST_REMINDER_BASE = 459
 MAX_REMINDERS = 2
 
 _FONT_DIR = Path(__file__).parent / "fonts"
-_WEIGHTS = {"medium": "Inter-Medium.otf", "semibold": "Inter-SemiBold.otf", "bold": "Inter-Bold.otf",
-            "display": "InterDisplay-Bold.otf"}
+_WEIGHTS = {"regular": "DejaVuSans.ttf", "bold": "DejaVuSans-Bold.ttf"}
 
 
 @lru_cache(maxsize=48)
-def _font(size: int, weight: str = "medium") -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
-    """Inter at `size` px; Pillow's own font if Inter can't be loaded (BR-SCR-01)."""
+def _font(size: int, weight: str = "regular") -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+    """DejaVu Sans at `size` as designed (drawn at FONT_SCALE of it); Pillow's own font if
+    it can't be loaded (BR-SCR-01)."""
+    px = round(size * FONT_SCALE)
     try:
-        return ImageFont.truetype(str(_FONT_DIR / _WEIGHTS[weight]), size)
+        return ImageFont.truetype(str(_FONT_DIR / _WEIGHTS[weight]), px)
     except (OSError, KeyError):
-        return _fallback(size)
+        return _fallback(px)
 
 
 @lru_cache(maxsize=16)
@@ -94,8 +96,23 @@ def degrees(value: float) -> str:
     return f"−{-n}°" if n < 0 else f"{n}°"
 
 
-def _right(draw: ImageDraw.ImageDraw, x_end: float, y: float, text: str, font, fill: int = BLACK) -> None:
-    draw.text((x_end - draw.textlength(text, font=font), y), text, font=font, fill=fill)
+def _cap(font) -> float:
+    """The height of a capital letter above the baseline."""
+    box = font.getbbox("H", anchor="ls")
+    return -box[1]
+
+
+def _text(draw: ImageDraw.ImageDraw, x: float, base: float, text: str, font, anchor: str = "ls",
+          fill: int = BLACK) -> None:
+    """Text on a baseline; anchor "rs" puts its right end at x."""
+    draw.text((x, base), text, font=font, fill=fill, anchor=anchor)
+
+
+def _beside(draw: ImageDraw.ImageDraw, x: float, row_base: float, row_font, text: str, font,
+            anchor: str = "ls", fill: int = BLACK) -> None:
+    """Smaller text centred on a row: its capitals' middle on the row's capitals' middle."""
+    base = row_base - _cap(row_font) / 2 + _cap(font) / 2
+    _text(draw, x, base, text, font, anchor, fill)
 
 
 # ---------------------------------------------------------------- the weather (BR-SCR-19, -20)
@@ -267,7 +284,7 @@ def _tiles(img: Image.Image, draw: ImageDraw.ImageDraw, week: list[dict[str, Any
     if not week:
         return
     width = (WIDTH - 2 * MARGIN) / len(week)
-    name_f, temp_f = _font(18, "semibold"), _font(20)
+    name_f, temp_f = _font(18, "bold"), _font(20)
     for i, d in enumerate(week):
         x = MARGIN + i * width
         on = d["date"] == shown
@@ -276,8 +293,7 @@ def _tiles(img: Image.Image, draw: ImageDraw.ImageDraw, week: list[dict[str, Any
             draw.rounded_rectangle((x, TILE_TOP, x + width - 8, TILE_BOTTOM), radius=8, fill=BLACK)
         px = x + TILE_PAD
         when = date.fromisoformat(d["date"])
-        draw.text((px, TILE_TOP + 5), "Today" if d.get("today") else f"{when.strftime('%a')} {when.day}",
-                  font=name_f, fill=ink)
+        draw.text((px, TILE_TOP + 5), f"{when.strftime('%a')} {when.day}", font=name_f, fill=ink)
         top, _ = temperature_range(d)
         weather = d.get("weather") or {}
         if _paste_icon(img, weather.get("condition"), (int(px) - 2, TILE_TOP + 28), 28, ink, paper):
@@ -287,7 +303,7 @@ def _tiles(img: Image.Image, draw: ImageDraw.ImageDraw, week: list[dict[str, Any
             draw.text((px, TILE_TOP + 30), degrees(top) if top is not None else "–", font=temp_f, fill=ink)
 
 
-# ---------------------------------------------------------------- the events (BR-SCR-05, -14, -11)
+# ---------------------------------------------------------------- the events (BR-SCR-05, -14)
 def _all_day(ev: dict[str, Any]) -> bool:
     return bool(ev.get("all_day") or not ev.get("start"))
 
@@ -313,75 +329,77 @@ def coming_days(day: dict[str, Any], week: list[dict[str, Any]]) -> list[tuple[d
     return out
 
 
-def _reminders_top(reminders: list[dict[str, Any]]) -> int:
-    shown = reminders[:MAX_REMINDERS]
-    return REMINDERS_BOTTOM - REMINDER_ROW * len(shown) if shown else REMINDERS_BOTTOM + 10
+def _date_line(draw: ImageDraw.ImageDraw, day: date, font, width: float) -> str:
+    """"30 September", or "30 Sep" when the month doesn't fit."""
+    text = f"{day.day} {day.strftime('%B')}"
+    return text if draw.textlength(text, font=font) <= width else f"{day.day} {day.strftime('%b')}"
 
 
-def _right_half(img: Image.Image, draw: ImageDraw.ImageDraw, day: dict[str, Any], now: datetime,
-                week: list[dict[str, Any]], reminders: list[dict[str, Any]]) -> None:
-    x, end = RIGHT, RIGHT_END
-    regular, bold = _font(LIST_SIZE), _font(LIST_SIZE, "bold")
-    bottom = _reminders_top(reminders) - 8  # the list stops here
-    y = LIST_TOP
-
-    def row(label: str, title: str, when: str, font) -> None:
-        nonlocal y
-        if label:
-            draw.text((x, y), label, font=bold, fill=BLACK)
-        ww = draw.textlength(when, font=font) if when else 0
-        draw.text((x + DAY_COL, y), _fit(draw, title, font, end - x - DAY_COL - (ww + 12 if when else 0)),
-                  font=font, fill=BLACK)
-        if when:
-            _right(draw, end, y, when, font)
-        y += LIST_ROW
-
-    # The day shown, its events in bold (BR-SCR-05); "+N more" if it alone overflows.
+def _left_half(draw: ImageDraw.ImageDraw, day: dict[str, Any], now: datetime, week: list[dict[str, Any]]) -> None:
+    x, end = LEFT, LEFT_END
     the_day = date.fromisoformat(day["date"])
-    label = "Today" if day.get("today") else the_day.strftime("%a")
+    weekday_f = _font(WEEKDAY_SIZE, "bold")
+    _text(draw, x, WEEKDAY_BASE, _fit(draw, the_day.strftime("%A"), weekday_f, end - x), weekday_f)
+    date_f = _font(DATE_SIZE)
+    _text(draw, x, DATE_BASE, _date_line(draw, the_day, date_f, end - x), date_f)
+    event_f, bold_f = _font(EVENT_SIZE), _font(EVENT_SIZE, "bold")
+    time_f, all_day_f = _font(TIME_SIZE, "bold"), _font(TIME_SIZE)
+
+    # The day shown (BR-SCR-05): a time column, then the name; four rows at most.
+    y = FIRST_EVENT_BASE
     events = _sorted_events(day.get("events") or [])
     if not events:
-        row(label, "Nothing on", "", regular)
-    for n, ev in enumerate(events):
-        if n < len(events) - 1 and y + 2 * LIST_ROW > bottom + 4:
-            row("", f"+{len(events) - n} more", "", regular)
-            break
-        title = ev["title"]
+        _text(draw, x, y, "Nothing on today" if day.get("today") else "Nothing on", event_f)
+        y += ROW
+    shown = events if len(events) <= MAX_DAY_ROWS else events[:MAX_DAY_ROWS - 1]
+    for ev in shown:
+        when = _when(ev)
+        _beside(draw, x, y, event_f, when or "all day", time_f if when else all_day_f)
+        title = _fit(draw, ev["title"], event_f, end - x - TIME_COL)
+        _text(draw, x + TIME_COL, y, title, event_f)
         end_at = datetime.fromisoformat(ev["end"]) if ev.get("end") else None
-        row(label if n == 0 else "", title, _when(ev), bold)
-        if day.get("today") and not _all_day(ev) and end_at and end_at <= now:
-            mid = y - LIST_ROW + LIST_SIZE * 0.62
-            draw.line((x + DAY_COL, mid, x + DAY_COL + draw.textlength(_fit(draw, title, bold, end - x - DAY_COL - 80),
-                                                                       font=bold), mid), fill=BLACK, width=2)
-    if DAY_RULE:
-        draw.line((x, y + 8, end, y + 8), fill=BLACK, width=1)
-        y += 17
-    else:
-        y += AFTER_SHOWN
-    # The coming days (BR-SCR-14): whole days only, the furthest dropped first.
-    for i, (d, evs) in enumerate(coming_days(day, week)):
-        gap = BETWEEN_DAYS if i else 0
-        if y + gap + LIST_ROW * len(evs) > bottom + 4:
-            break
-        y += gap
-        for n, ev in enumerate(evs):
-            row(d.strftime("%a") if n == 0 else "", ev["title"], _when(ev), regular)
+        if day.get("today") and not _all_day(ev) and end_at and end_at <= now:  # ended: struck through
+            mid = y - _cap(event_f) / 2
+            draw.line((x + TIME_COL, mid, x + TIME_COL + draw.textlength(title, font=event_f), mid),
+                      fill=BLACK, width=2)
+        y += ROW
+    if len(shown) < len(events):
+        _text(draw, x + TIME_COL, y, f"+{len(events) - len(shown)} more", event_f)
+        y += ROW
 
-    # The next reminders (BR-SCR-11): a bell, the task, the person small at the right.
-    shown = reminders[:MAX_REMINDERS]
-    if shown:
-        top = _reminders_top(reminders)
-        task_f, who_f = _font(REMINDER_SIZE), _font(REMINDER_WHO_SIZE)
-        img.paste(_bell(30), (x, int(top + REMINDER_ROW * len(shown) / 2 - 15)))
-        ry = top + 2
-        for r in shown:
-            who = r.get("who") or ""
-            ww = draw.textlength(who, font=who_f) if who else 0
-            draw.text((x + 42, ry), _fit(draw, r["name"], task_f, end - x - 42 - (ww + 10 if who else 0)),
-                      font=task_f, fill=BLACK)
-            if who:
-                _right(draw, end, ry + 4, who, who_f)
-            ry += REMINDER_ROW
+    # A line, then the coming days (BR-SCR-14): bold day, the name, the time small at the right.
+    later = coming_days(day, week)
+    if not later:
+        return
+    y -= ROW // 2
+    draw.line((x, y, end, y), fill=BLACK, width=1)
+    y += ROW
+    rows = []
+    for i, (d, evs) in enumerate(later):
+        if i:
+            y += BETWEEN_DAYS
+        for n, ev in enumerate(evs):
+            rows.append((y, d.strftime("%a") if n == 0 else "", ev))
+            y += COMING_ROW
+    if rows[-1][0] > LIST_BOTTOM:
+        keep = [r for r in rows if r[0] <= LIST_BOTTOM]
+        while keep and keep[-1][0] + COMING_ROW > LIST_BOTTOM:
+            keep.pop()
+        more_at = keep[-1][0] + COMING_ROW if keep else rows[0][0]
+        more = len(rows) - len(keep)
+        rows = keep
+    else:
+        more = 0
+    for base, label, ev in rows:
+        if label:
+            _text(draw, x, base, label, bold_f)
+        when = _when(ev)
+        ww = draw.textlength(when, font=time_f) + 12 if when else 0
+        _text(draw, x + TIME_COL, base, _fit(draw, ev["title"], event_f, end - x - TIME_COL - ww), event_f)
+        if when:
+            _beside(draw, end, base, event_f, when, time_f, anchor="rs")
+    if more:
+        _text(draw, x, more_at, f"+{more} more", event_f)
 
 
 # ---------------------------------------------------------------- the graph (BR-SCR-03)
@@ -446,19 +464,19 @@ def _label_place(dot: tuple[float, float], tw: float, th: float, path: list[tupl
 
 
 def now_label_box(day: dict[str, Any], now: datetime, now_temp: float | None,
-                  top: int = GRAPH_TOP) -> tuple[float, ...] | None:
+                  top: float | None = None, bottom: float = GRAPH_BOTTOM) -> tuple[float, ...] | None:
     """Where _graph puts "Now 26°", for tests: x0, y0, x1, y1."""
     probe = ImageDraw.Draw(Image.new("L", (WIDTH, HEIGHT), WHITE))
-    return _graph(probe, day, now, now_temp, top)
+    return _graph(probe, day, now, now_temp, BAR_TOP if top is None else top, bottom)
 
 
-def _graph(draw: ImageDraw.ImageDraw, day: dict[str, Any], now: datetime | None,
-           now_temp: float | None, top: int = GRAPH_TOP) -> tuple[float, ...] | None:
+def _graph(draw: ImageDraw.ImageDraw, day: dict[str, Any], now: datetime | None, now_temp: float | None,
+           top: float, bottom: float) -> tuple[float, ...] | None:
     """BR-SCR-03: the whole day's temperature, midnight to midnight, with only time labels:
     dotted for the hours gone, solid for the hours ahead, the hours with rain shaded under
     the line, and on today a dot at now with "Now 26°", kept clear of the line. Returns where
     that label went."""
-    x0, x1, y0, y1 = MARGIN, LEFT_END, top, GRAPH_BOTTOM
+    x0, x1, y0, y1 = RIGHT, RIGHT_END, top, bottom
     points = _hours(day)
     if not points:
         return None
@@ -473,8 +491,7 @@ def _graph(draw: ImageDraw.ImageDraw, day: dict[str, Any], now: datetime | None,
         lx = x0 + (x1 - x0) * hour / 24
         draw.text((max(x0, lx - draw.textlength(name, font=label) / 2), y1 + 8), name, font=label, fill=BLACK)
 
-    # Rain: hatch under the line through each hour with any rain.
-    for h in day.get("hourly") or []:
+    for h in day.get("hourly") or []:  # rain: hatched under the line through each hour with any
         if (h.get("rain_mm") or 0) > 0 and h.get("temp") is not None:
             hour = datetime.fromisoformat(h["time"]).hour
             for gx in range(int(xy(hour, 0)[0]), int(xy(hour + 1, 0)[0]), 5):
@@ -504,8 +521,8 @@ def _graph(draw: ImageDraw.ImageDraw, day: dict[str, Any], now: datetime | None,
     draw.ellipse((dot[0] - 6, dot[1] - 6, dot[0] + 6, dot[1] + 6), fill=BLACK)
     text = f"Now {degrees(now_temp if now_temp is not None else t_now)}"
     font = _font(18, "bold")
-    tw, th = draw.textlength(text, font=font), 22
-    box = _label_place(dot, tw, th, past + ahead, (x0, y0 - 10, x1, y1 - 2))
+    tw, th = draw.textlength(text, font=font), 20
+    box = _label_place(dot, tw, th, past + ahead, (x0, y0 - 6, x1, y1 - 2))
     draw.text((box[0] + 4, box[1] + 2), text, font=font, fill=BLACK)
     return box
 
@@ -518,37 +535,53 @@ def _line_y(points, hour, xy) -> float | None:
     return None
 
 
-def _left_half(img: Image.Image, draw: ImageDraw.ImageDraw, day: dict[str, Any], now: datetime,
-               now_info: dict[str, Any]) -> None:
-    x = MARGIN
-    the_day = date.fromisoformat(day["date"])
-    draw.text((x, 96), the_day.strftime("%A"), font=_font(WEEKDAY_SIZE, "display"), fill=BLACK)
-    draw.text((x, 146), f"{the_day.day} {the_day.strftime('%B')}", font=_font(DATE_SIZE), fill=BLACK)
+def _right_half(img: Image.Image, draw: ImageDraw.ImageDraw, day: dict[str, Any], now: datetime,
+                now_info: dict[str, Any], reminders: list[dict[str, Any]]) -> None:
+    x, end = RIGHT, RIGHT_END
     weather = day.get("weather")
     top, low = temperature_range(day)
     today = bool(day.get("today"))
     if weather or top is not None:
         tx = x
-        if weather and _paste_icon(img, weather.get("condition"), (x - 5, 194), ICON_SIZE):
+        if weather and _paste_icon(img, weather.get("condition"), (x - 5, ICON_TOP), ICON_SIZE):
             tx = x + ICON_SIZE + 8
         if top is not None:
-            big = _font(TOP_SIZE, "display")
-            draw.text((tx, 194), degrees(top), font=big, fill=BLACK)
+            big = _font(TOP_SIZE, "bold")
+            _text(draw, tx, TOP_BASE, degrees(top), big)
             nx = tx + draw.textlength(degrees(top), font=big) + 10
-            note = _font(TOP_NOTE_SIZE)
-            draw.text((nx, 200), "top today" if today else "top", font=note, fill=BLACK)
+            note = _font(NOTE_SIZE)
+            _text(draw, nx, TOP_BASE - 25, "top", note)
             if low is not None:
-                draw.text((nx, 226), f"low {degrees(low)}", font=note, fill=BLACK)
+                _text(draw, nx, TOP_BASE, f"low {degrees(low)}", note)
     else:
-        draw.text((x, 204), "No forecast", font=_font(32, "display"), fill=BLACK)
+        _text(draw, x, TOP_BASE - 10, "No forecast", _font(32, "bold"))
+
     bar = weather_bar(day, now if today else None)
-    graph_top = GRAPH_TOP
+    graph_top = BAR_TOP
     if bar:
-        draw.rounded_rectangle((x, BAR_TOP, LEFT_END, BAR_BOTTOM), radius=8, fill=BLACK)
+        draw.rounded_rectangle((x, BAR_TOP, end, BAR_TOP + BAR_H), radius=8, fill=BLACK)
         font = _font(BAR_SIZE, "bold")
-        draw.text((x + 12, BAR_TOP + 4), _fit(draw, bar, font, LEFT_END - x - 24), font=font, fill=WHITE)
-        graph_top = GRAPH_TOP_UNDER_BAR
-    _graph(draw, day, now if today else None, now_info.get("outside") if today else None, graph_top)
+        base = BAR_TOP + BAR_H / 2 + _cap(font) / 2  # centred in the bar
+        _text(draw, x + 12, base, _fit(draw, bar, font, end - x - 24), font, fill=WHITE)
+        graph_top = BAR_TOP + BAR_H + 14
+
+    shown = reminders[:MAX_REMINDERS]
+    graph_bottom = GRAPH_BOTTOM if not shown else 392 - REMINDER_ROW * len(shown)
+    _graph(draw, day, now if today else None, now_info.get("outside") if today else None, graph_top, graph_bottom)
+
+    # The next reminders (BR-SCR-11), under a line, with a bell.
+    if shown:
+        y = LAST_REMINDER_BASE - REMINDER_ROW * (len(shown) - 1)
+        draw.line((x, y - 36, end, y - 36), fill=BLACK, width=1)
+        img.paste(_bell(28), (x - 2, int(y + REMINDER_ROW / 2 * (len(shown) - 1) - 22)))
+        task_f, who_f = _font(REMINDER_SIZE), _font(REMINDER_WHO_SIZE)
+        for r in shown:
+            who = r.get("who") or ""
+            ww = draw.textlength(who, font=who_f) + 8 if who else 0
+            _text(draw, x + 36, y, _fit(draw, r["name"], task_f, end - x - 36 - ww), task_f)
+            if who:
+                _beside(draw, end, y, task_f, who, who_f, anchor="rs")
+            y += REMINDER_ROW
 
 
 # ---------------------------------------------------------------- the picture
@@ -565,10 +598,8 @@ def render_day(
     draw = ImageDraw.Draw(img)
     draw.fontmode = "1"  # no anti-aliasing: the screen has no greys
     _tiles(img, draw, week or [], day["date"])
-    draw.line((MARGIN, RULE_Y, WIDTH - MARGIN, RULE_Y), fill=BLACK, width=1)
-    draw.line((DIVIDER_X, DIVIDER_TOP, DIVIDER_X, DIVIDER_BOTTOM), fill=BLACK, width=1)
-    _left_half(img, draw, day, now, now_info or {})
-    _right_half(img, draw, day, now, week or [], reminders or [])
+    _left_half(draw, day, now, week or [])
+    _right_half(img, draw, day, now, now_info or {}, reminders or [])
     return img.point(lambda v: BLACK if v < 128 else WHITE)
 
 

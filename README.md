@@ -73,8 +73,8 @@ zones:
     wants: input_boolean.lounge_wants_ac
 ```
 
-The screen's text is [Inter](https://github.com/rsms/inter), shipped in `fonts/` under the SIL Open
-Font Licence 1.1.
+The screen's text is [DejaVu Sans](https://dejavu-fonts.github.io/), shipped in `fonts/` under the
+Bitstream Vera licence (the DejaVu changes are in the public domain).
 
 ## Also
 

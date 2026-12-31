@@ -70,20 +70,24 @@ def test_layout_two_halves_and_no_jobs(monkeypatch):  # BR-SCR-01
     img = render.render_day(_day([_job("Mop", overdue=True), _job("Bins", routine=True)],
                                  todos=[{"title": "Renew rego", "overdue": True}]), now=NOW, week=[_day()])
     assert "Monday" in drawn and "4 March" in drawn
+    assert drawn.index("Monday") < drawn.index("4 March")  # the date under the weekday
     assert "Mop" not in drawn and "Bins" not in drawn and "Renew rego" not in drawn  # no jobs or to-dos
-    assert render._font(20).getname()[0] == "Inter"  # the shipped font loads
-    assert img.getpixel((render.DIVIDER_X, 300)) == 0 and img.getpixel((render.DIVIDER_X + 1, 300)) == 255  # 1 px
-    assert img.getpixel((400, render.RULE_Y)) == 0 and img.getpixel((400, render.RULE_Y + 1)) == 255  # under the days
-    assert 0 not in img.crop((render.MARGIN, render.RULE_Y + 2, render.RIGHT_END, 94)).tobytes()  # no other lines
+    assert render._font(20).getname() == ("DejaVu Sans", "Book")  # the shipped font loads
+    assert render._font(20, "bold").getname() == ("DejaVu Sans", "Bold")
+    assert render._font(20).size == round(20 * render.FONT_SCALE)
+    # No line under the week and none down the middle.
+    assert 0 not in img.crop((render.MARGIN, render.TILE_BOTTOM + 1, render.RIGHT_END, 88)).tobytes()
+    assert 0 not in img.crop((render.LEFT_END + 2, 90, render.RIGHT - 8, 470)).tobytes()
 
 
-def test_line_under_the_day_can_be_switched(monkeypatch):  # BR-SCR-01
-    band = (render.RIGHT + render.DAY_COL, 136, render.RIGHT_END, 147)
-    monkeypatch.setattr(render, "DAY_RULE", False)
-    plain = render.render_day(_day(), now=NOW).crop(band).tobytes()
-    monkeypatch.setattr(render, "DAY_RULE", True)
-    ruled = render.render_day(_day(), now=NOW).crop(band).tobytes()
-    assert 0 not in plain and ruled.count(0) >= band[2] - band[0] - 2
+def test_line_under_the_days_events():  # BR-SCR-01 BR-SCR-14
+    week = [_day(), _later_day("2030-03-05", [_timed("Lessons", "2030-03-05")])]
+    img = render.render_day(_day(), now=NOW, week=week)
+    rows = [y for y in range(render.FIRST_EVENT_BASE, 470)
+            if img.crop((render.LEFT, y, render.LEFT_END, y + 1)).tobytes().count(0) > 360]
+    assert len(rows) == 1  # one 1 px line across the left half
+    alone = render.render_day(_day(), now=NOW, week=[_day()])
+    assert 0 not in alone.crop((render.LEFT, rows[0], render.LEFT_END, rows[0] + 1)).tobytes()  # none without coming days
 
 
 def test_falls_back_to_pillows_font_without_inter(monkeypatch):  # BR-SCR-01
@@ -109,7 +113,7 @@ def _rainy(day, hours, mm=1.0, condition="rainy"):
 
 
 def test_graph_dots_the_past_and_marks_now(monkeypatch):  # BR-SCR-03
-    graph = (render.MARGIN, render.GRAPH_TOP, render.LEFT_END, render.GRAPH_BOTTOM + 30)
+    graph = (render.RIGHT, render.BAR_TOP, render.RIGHT_END, render.GRAPH_BOTTOM + 30)
     drawn = _spy(monkeypatch)
     img = render.render_day(_day(), now=NOW, now_info={"outside": 26.4})
     assert "Now 26°" in drawn and "12am" in drawn and "6pm" in drawn
@@ -121,13 +125,13 @@ def test_graph_dots_the_past_and_marks_now(monkeypatch):  # BR-SCR-03
     render.render_day(_day(today=False, date="2030-03-05"), now=NOW, now_info={"outside": 26.4})
     assert not any(t.startswith("Now") for t in drawn)  # another day: no dot
     blank = render.render_day(_day(hourly=[]), now=NOW)
-    assert 0 not in blank.crop((render.MARGIN, render.GRAPH_TOP, render.LEFT_END, render.GRAPH_BOTTOM)).tobytes()
+    assert 0 not in blank.crop((render.RIGHT, render.BAR_TOP, render.RIGHT_END, render.GRAPH_BOTTOM)).tobytes()
 
 
 def test_graph_shades_the_rain():  # BR-SCR-03
     dry = render.render_day(_day(today=False, date="2030-03-05"), now=NOW)
     wet = render.render_day(_rainy(_day(today=False, date="2030-03-05"), {2, 3}, mm=0.2), now=NOW)
-    night = (render.MARGIN + 20, render.GRAPH_TOP, render.MARGIN + 45, render.GRAPH_BOTTOM)
+    night = (render.RIGHT + 25, render.BAR_TOP, render.RIGHT + 55, render.GRAPH_BOTTOM)
     assert dry.crop(night).tobytes().count(0) < wet.crop(night).tobytes().count(0)
 
 
@@ -142,11 +146,12 @@ def test_now_label_stays_clear_of_the_line():  # BR-SCR-03
     for name, temps in shapes.items():
         day = _day(hourly=[{"time": f"2030-03-04T{h:02d}:00:00+10:00", "temp": t, "past": h < 15}
                            for h, t in enumerate(temps)])
-        box = render.now_label_box(day, NOW, 26)
+        top = render.BAR_TOP
+        box = render.now_label_box(day, NOW, 26, top)
         points = render._hours(day)
         lo, hi = min(p[1] for p in points), max(p[1] for p in points)
         span = max(hi - lo, 1.0)
-        x0, x1, y0, y1 = render.MARGIN, render.LEFT_END, render.GRAPH_TOP, render.GRAPH_BOTTOM
+        x0, x1, y0, y1 = render.RIGHT, render.RIGHT_END, top, render.GRAPH_BOTTOM
         path = [(x0 + (x1 - x0) * h / 24, y1 - 6 - (t - lo) / span * (y1 - y0 - 12)) for h, t, _ in points]
         assert not render._hits(box, path), name
 
@@ -158,25 +163,42 @@ def test_events_of_the_day(monkeypatch):  # BR-SCR-05
               _timed("Dinner with friends at the place by the lake that has a long name", "2030-03-04", "18:30", "21:00")]
     render.render_day(_day(events=events), now=NOW)
     assert drawn.index("School holidays") < drawn.index("Swimming")  # all day first
-    assert "Today" in drawn and "9am" in drawn and "6:30pm" in drawn
+    assert "all day" in drawn and "9am" in drawn and "6:30pm" in drawn  # the time column
     assert any(t.startswith("Dinner with") and t.endswith("…") for t in drawn)
+    drawn.clear()
+    four = [_timed(f"Event {i}", "2030-03-04", f"{16 + i:02d}:00", f"{16 + i:02d}:30") for i in range(4)]
+    render.render_day(_day(events=four), now=NOW)
+    assert "Event 3" in drawn and not any(t.endswith(" more") for t in drawn)  # four rows fit
     drawn.clear()
     many = [_timed(f"Event {i}", "2030-03-04", f"{8 + i:02d}:00", f"{8 + i:02d}:30") for i in range(12)]
     render.render_day(_day(events=many), now=NOW, reminders=[{"name": "Gutters", "who": "Alex", "days": 1}])
-    assert "Event 0" in drawn and "Event 11" not in drawn and any(t.endswith(" more") for t in drawn)
+    assert "Event 2" in drawn and "Event 3" not in drawn and "+9 more" in drawn  # three, then the rest counted
     assert "Gutters" in drawn  # reminders stay
     drawn.clear()
     render.render_day(_day(events=[]), now=NOW)
-    assert "Nothing on" in drawn
+    assert "Nothing on today" in drawn
     drawn.clear()
     render.render_day(_day(events=[], today=False, date="2030-03-05"), now=NOW)
-    assert "Tue" in drawn and "Tuesday" in drawn
+    assert "Nothing on" in drawn and "Tuesday" in drawn
+
+
+def test_times_sit_in_the_middle_of_their_row():  # BR-SCR-05 BR-SCR-11
+    row, time = render._font(render.EVENT_SIZE), render._font(render.TIME_SIZE, "bold")
+    img = Image.new("L", (200, 100), 255)
+    draw = render.ImageDraw.Draw(img)
+    draw.fontmode = "1"
+    render._text(draw, 0, 60, "HHH", row)
+    render._beside(draw, 100, 60, row, "HHH", time)
+    big = [y for y in range(100) if 0 in img.crop((0, y, 99, y + 1)).tobytes()]
+    small = [y for y in range(100) if 0 in img.crop((100, y, 200, y + 1)).tobytes()]
+    assert abs((big[0] + big[-1]) / 2 - (small[0] + small[-1]) / 2) <= 1
 
 
 def test_ended_event_is_struck_through():  # BR-SCR-05
     ended = render.render_day(_day(events=[_timed("Swim", "2030-03-04", "09:00", "10:00")]), now=NOW)
     ahead = render.render_day(_day(events=[_timed("Swim", "2030-03-04", "17:00", "18:00")]), now=NOW)
-    row = (render.RIGHT + render.DAY_COL, render.LIST_TOP, render.RIGHT + 250, render.LIST_TOP + 34)
+    base = render.FIRST_EVENT_BASE
+    row = (render.LEFT + render.TIME_COL, base - 24, render.LEFT + render.TIME_COL + 80, base + 4)
     assert ended.crop(row).tobytes() != ahead.crop(row).tobytes()
 
 
@@ -215,10 +237,12 @@ def test_next_two_reminders_with_a_bell(monkeypatch):  # BR-SCR-11
     img = render.render_day(_day(), now=NOW, reminders=reminders)
     assert "Book smoke alarm check" in drawn and "Book gutter clean" in drawn and "Renew rego" not in drawn
     assert "Sam" in drawn and not any(t in ("1 Mar", "Tomorrow") or "due" in t for t in drawn)  # no dates
-    bell = (render.RIGHT, render.REMINDERS_BOTTOM - 70, render.RIGHT + 32, render.REMINDERS_BOTTOM)
+    bell = (render.RIGHT - 2, 400, render.RIGHT + 30, 470)
     assert 0 in img.crop(bell).tobytes()
+    line_y = render.LAST_REMINDER_BASE - render.REMINDER_ROW - 36
+    assert img.crop((render.RIGHT, line_y, render.RIGHT_END, line_y + 1)).tobytes().count(0) > 330  # a line above
     plain = render.render_day(_day(), now=NOW, reminders=[])
-    assert 0 not in plain.crop((render.RIGHT, 400, render.RIGHT_END, 470)).tobytes()  # hidden when none
+    assert 0 not in plain.crop((render.RIGHT, 466, render.RIGHT_END, 480)).tobytes()  # hidden when none
 
 
 def test_reminders_name_who_they_are_for():  # BR-SCR-11
@@ -240,7 +264,7 @@ def test_week_along_the_top(monkeypatch):  # BR-SCR-12
             _later_day("2030-03-05", [_timed("Swim", "2030-03-05")], {"condition": "rainy", "high": 27.4}),
             _later_day("2030-03-06", [])]
     plain = render.render_day(_day(), now=NOW, week=week)
-    assert "Today" in drawn and "Tue 5" in drawn and "Wed 6" in drawn
+    assert "Mon 4" in drawn and "Tue 5" in drawn and "Wed 6" in drawn and "Today" not in drawn
     assert "27°" in drawn and "–" in drawn  # no forecast for Wednesday
     assert not any("job" in t for t in drawn)  # no counts
     paged = render.render_day(dict(week[1], hourly=[]), now=NOW, week=week)
@@ -263,6 +287,24 @@ def test_temperature_now():  # BR-SCR-13
     assert render.degrees(26.4) == "26°" and render.degrees(-2.4) == "−2°"
 
 
+def test_coming_rows_stop_above_the_bottom(monkeypatch):  # BR-SCR-14
+    base_y = []
+    real = render._text
+
+    def spy(draw, x, base, text, font, anchor="ls", fill=0):
+        base_y.append((base, text))
+        return real(draw, x, base, text, font, anchor, fill)
+
+    monkeypatch.setattr(render, "_text", spy)
+    for n in range(1, 12):
+        base_y.clear()
+        week = [_day(events=[])] + [_later_day("2030-03-05", [_timed(f"Thing {i}", "2030-03-05", f"{8 + i:02d}:00")
+                                                              for i in range(n)])]
+        render.render_day(_day(events=[]), now=NOW, week=week)
+        rows = [b for b, t in base_y if t.startswith("Thing") or t.endswith(" more")]
+        assert max(rows) <= render.LIST_BOTTOM, n
+
+
 def test_coming_days_in_one_list(monkeypatch):  # BR-SCR-14
     drawn = _spy(monkeypatch)
     week = [_day(),
@@ -279,9 +321,13 @@ def test_coming_days_in_one_list(monkeypatch):  # BR-SCR-14
                        for d in range(5, 11)]
     render.render_day(_day(), now=NOW, week=busy, reminders=[
         {"name": "Book dentist", "who": "Sam", "days": 0}, {"name": "Renew rego", "who": "Alex", "days": 1}])
-    assert "Thing 5a" in drawn and "Thing 5b" in drawn and "Thing 10a" not in drawn  # furthest dropped
-    assert not ("Thing 6a" in drawn) ^ ("Thing 6b" in drawn)  # a day whole or not at all
+    assert "Thing 5a" in drawn and "Thing 5b" in drawn and "Thing 10b" not in drawn  # furthest dropped
+    shown = sum(t.startswith("Thing ") for t in drawn)
+    assert f"+{12 - shown} more" in drawn  # the rest counted at the bottom
     assert "Book dentist" in drawn and "Renew rego" in drawn
+    drawn.clear()
+    render.render_day(_day(), now=NOW, week=week)
+    assert not any(t.endswith(" more") for t in drawn)  # all fit: no count
 
 
 def test_weather_side(monkeypatch):  # BR-SCR-19
@@ -291,7 +337,7 @@ def test_weather_side(monkeypatch):  # BR-SCR-19
     render.render_day(day, now=NOW, week=[day])
     # The hours reach 23.5°, under the forecast's 24.4°: both the tile and the headline say 24°.
     assert drawn.count("24°") == 2
-    assert "top today" in drawn and "low 12°" in drawn
+    assert "top" in drawn and "low 12°" in drawn
     assert render.temperature_range({"weather": {"high": 26, "low": 17},
                                      "hourly": [{"temp": 27.0}, {"temp": 16.2}]}) == (27.0, 16.2)
     drawn.clear()
@@ -328,4 +374,8 @@ def test_black_bar_drawn_and_graph_moves(monkeypatch):  # BR-SCR-20
     drawn = _spy(monkeypatch)
     img = render.render_day(_rainy(_day(today=False, date="2030-03-05"), {16, 17}), now=NOW)
     assert "Rain from 4pm" in drawn
-    assert img.getpixel((render.MARGIN + 5, (render.BAR_TOP + render.BAR_BOTTOM) // 2)) == 0
+    assert img.getpixel((render.RIGHT + 5, render.BAR_TOP + render.BAR_H // 2)) == 0
+    plain = render.render_day(_day(today=False, date="2030-03-05"), now=NOW)
+    assert plain.getpixel((render.RIGHT + 5, render.BAR_TOP + render.BAR_H // 2)) == 255
+    with_bar = render.now_label_box(_day(), NOW, 26, render.BAR_TOP + render.BAR_H + 14)
+    assert with_bar is None or with_bar[1] >= render.BAR_TOP + render.BAR_H  # the graph starts under the bar
