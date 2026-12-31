@@ -405,9 +405,9 @@ async def test_screen_sensor_changes_with_the_picture_not_the_jobs(hass, fakes, 
 async def test_reminders_come_from_each_jobs_remind_ahead_time(hass, fakes):  # BR-SCR-11
     entry = await _setup(hass)
     today = _today()
-    _jobs_sensor(hass, "insurance", "job", "soon", _job_attrs(
+    _jobs_sensor(hass, "insurance", "job", "done", _job_attrs(
         "Insurance", lead_days=30, every_days=365, next_due=(today + timedelta(days=20)).isoformat()))
-    _jobs_sensor(hass, "rego", "job", "soon", _job_attrs(
+    _jobs_sensor(hass, "rego", "job", "done", _job_attrs(
         "Rego", lead_days=30, every_days=365, next_due=(today + timedelta(days=40)).isoformat()))
     got = entry.runtime_data.reminders()
     assert [(r["name"], r["days"]) for r in got] == [("Insurance", 20)]

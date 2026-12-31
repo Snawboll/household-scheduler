@@ -428,16 +428,26 @@ def build_days(
 
 
 def reminders(jobs: list[dict[str, Any]], today: date, names: dict[str, str] | None = None) -> list[dict[str, Any]]:
-    """BR-SCR-11: jobs whose remind-ahead time has come and that aren't done yet, soonest due
-    first. A job is in its reminder window from `lead_days` before its due date until it's
-    done (Done moves a repeating job's due date on, which ends the window). `who` is the
+    """BR-SCR-11: jobs whose remind-ahead time has come, soonest due first.
+
+    A job is in its reminder window from `lead_days` before its due date. A repeating job is
+    judged on its due date alone, whatever its status: Household Management reads "done" from
+    the moment it's completed until its short "soon" window, and Done moves its due date on,
+    which is what ends the window. So that Done doesn't bring it straight back, the window is
+    at most half the job's interval. A once-off job that's done never shows. `who` is the
     name of its next-time person or owner, from `names`."""
     names = names or {}
     out = []
     for job in jobs:
         lead, due = job.get("lead_days"), job["next_due"]
-        if lead is None or lead <= 0 or not due or job["status"] == DONE:
+        if lead is None or lead <= 0 or not due:
             continue
+        recurring = job.get("kind", "recurring") == "recurring"
+        if not recurring and job["status"] == DONE:
+            continue
+        every = job.get("every_days")
+        if recurring and every:
+            lead = min(lead, every // 2)
         days = (due - today).days
         if days > lead:
             continue

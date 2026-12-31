@@ -305,21 +305,48 @@ def test_reminders_start_their_lead_time_ahead_and_stop_when_done():  # BR-SCR-1
 
     today = _date(2030, 3, 4)
 
-    def job(name, lead, due, status="soon", overdue=False):
+    # Statuses as Household Management gives them: a repeating job reads "done" from Done until
+    # its soon window (7 days at most), then "soon", "due", and overdue after its due date.
+    def job(name, lead, due, status="done", overdue=False, kind="recurring", every=365):
         return m.job_from_state(f"sensor.{name.lower()}", status, {
-            "job_id": name, "friendly_name": name, "kind": "recurring", "lead_days": lead,
-            "next_due": due, "overdue": overdue})
+            "job_id": name, "friendly_name": name, "kind": kind, "lead_days": lead,
+            "next_due": due, "overdue": overdue, "every_days": every})
 
     jobs = [
-        job("Insurance", 30, "2030-03-30"),          # 26 days away, 30 ahead: reminded
-        job("Rego", 30, "2030-04-10"),               # 37 days away: not yet
-        job("Gutters", 7, "2030-03-01", status="due", overdue=True),  # late: still reminded
-        job("Filter", 7, "2030-03-05", status="done"),  # done: no reminder
-        job("Mop", None, "2030-03-05"),              # no remind-ahead time
-        job("Oven", 0, "2030-03-04"),                # zero means none
+        job("Insurance", 30, "2030-03-30"),                     # done, 26 days away, 30 ahead: reminded
+        job("Rego", 30, "2030-04-10"),                          # done, 37 days away: not yet
+        job("Smoke alarms", 14, "2030-03-08", status="soon"),   # in its soon window: reminded
+        job("Gutters", 7, "2030-03-01", status="due", overdue=True, every=90),  # late: still reminded
+        job("Mop", None, "2030-03-05", status="soon"),          # no remind-ahead time
+        job("Oven", 0, "2030-03-04", status="due"),             # zero means none
+        job("Quote", 10, "2030-03-06", status="done", kind="once", every=None),  # once-off, done: never
+        job("Builder", 10, "2030-03-06", status="needed", kind="once", every=None),  # once-off, not done
     ]
     got = m.reminders(jobs, today)
-    assert [(r["name"], r["days"], r["overdue"]) for r in got] == [("Gutters", -3, True), ("Insurance", 26, False)]
+    assert [(r["name"], r["days"], r["overdue"]) for r in got] == [
+        ("Gutters", -3, True), ("Builder", 2, False), ("Smoke alarms", 4, False), ("Insurance", 26, False)]
+
+
+def test_done_inside_the_window_ends_the_reminder():  # BR-SCR-11
+    from datetime import date as _date
+
+    from custom_components.clayr import model as m
+
+    today = _date(2030, 3, 4)
+
+    def job(due, status, lead, every):
+        return m.job_from_state("sensor.service", status, {
+            "job_id": "service", "friendly_name": "Book service", "kind": "recurring", "lead_days": lead,
+            "next_due": due, "every_days": every})
+
+    assert m.reminders([job("2030-03-20", "done", 30, 365)], today)  # 16 days to go: reminded
+    # Done early, today: the due date moves a year on and the reminder goes.
+    assert not m.reminders([job("2031-03-20", "done", 30, 365)], today)
+    # A lead as long as the interval doesn't bring it straight back after Done: the window
+    # is at most half the interval.
+    assert not m.reminders([job("2030-03-11", "done", 7, 7)], today)   # done today, due in 7
+    assert not m.reminders([job("2030-03-08", "soon", 7, 7)], today)   # 4 days to go, window 3
+    assert m.reminders([job("2030-03-07", "soon", 7, 7)], today)       # 3 days to go: reminded
 
 
 def test_air_con_reads_the_layout():  # BR-SCR-16

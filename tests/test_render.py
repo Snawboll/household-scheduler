@@ -267,9 +267,9 @@ def test_reminders_name_who_they_are_for():  # BR-SCR-11
     from custom_components.clayr import model
 
     jobs = [{"id": "1", "name": "Book dentist", "person": "person.sam", "lead_days": 14, "next_due": d(2030, 3, 10),
-             "status": "soon", "overdue": False},
+             "status": "done", "overdue": False, "kind": "recurring", "every_days": 90},
             {"id": "2", "name": "Book plumber", "person": None, "lead_days": 14, "next_due": d(2030, 3, 9),
-             "status": "soon", "overdue": False}]
+             "status": "soon", "overdue": False, "kind": "recurring", "every_days": 90}]
     got = model.reminders(jobs, d(2030, 3, 4), {"person.sam": "Sam"})
     assert [(r["name"], r["who"]) for r in got] == [("Book plumber", None), ("Book dentist", "Sam")]
 
