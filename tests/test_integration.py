@@ -358,6 +358,7 @@ async def test_screen_picture_is_served_with_its_key(hass, fakes, hass_client_no
     assert (await client.get(f"/api/clayr/screen/{key}.png?day=6&battery=55")).status == 200
     assert (await client.get(f"/api/clayr/screen/{key}.png?day=7")).status == 400
     assert (await client.get(f"/api/clayr/screen/{key}.png?day=x")).status == 400
+    assert (await client.get(f"/api/clayr/screen/{key}.png?battery=x")).status == 400
     assert (await client.get("/api/clayr/screen/wrong.png")).status == 404
     with patch("custom_components.clayr.screen.is_local", return_value=False):
         assert (await client.get(f"/api/clayr/screen/{key}.png")).status == 403
@@ -379,14 +380,22 @@ async def test_configure_shows_the_screen_address_and_makes_a_new_key(hass, fake
     assert entry.data["screen_key"] != old
 
 
-async def test_screen_sensor_changes_with_the_day(hass, fakes, freezer):  # BR-SCR-08
+async def test_screen_sensor_changes_with_the_picture_not_the_jobs(hass, fakes, freezer):  # BR-SCR-08
     from pytest_homeassistant_custom_component.common import async_fire_time_changed
 
-    await _setup(hass)
+    hass.states.async_set(WEATHER, "sunny", {"friendly_name": "Home", "temperature": 20.2})
+    entry = await _setup(hass)
     state = hass.states.get("sensor.clayr_screen")
     assert state is not None and len(state.state) == 12
     before = state.state
-    _jobs_sensor(hass, "dust", "job", "due", _job_attrs("Dust"))
+    _jobs_sensor(hass, "dust", "job", "due", _job_attrs("Dust"))  # a job: not on the screen
+    freezer.tick(timedelta(seconds=2))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert entry.runtime_data.days(None, 1)[0]["summary"]["jobs"] >= 1  # the card still sees it
+    assert hass.states.get("sensor.clayr_screen").state == before
+    hass.states.async_set(WEATHER, "sunny", {"friendly_name": "Home", "temperature": 23.1})  # the temperature now
+    await hass.async_block_till_done()
     freezer.tick(timedelta(seconds=2))
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
@@ -426,11 +435,12 @@ async def test_screen_reads_temperatures_and_the_air_con(hass, fakes):  # BR-SCR
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=2))
     await hass.async_block_till_done()
     assert hass.states.get("sensor.clayr_screen").state == before
-    hass.states.async_set("climate.hall", "fan_only")  # a zone opening: a new picture
+    hass.states.async_set("climate.hall", "fan_only")  # a zone opening: the air con isn't on the screen
     await hass.async_block_till_done()
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=4))
     await hass.async_block_till_done()
-    assert hass.states.get("sensor.clayr_screen").state != before
+    assert hass.states.get("sensor.clayr_screen").state == before
+    assert entry.runtime_data.now()["air_con"]["zones"][0]["open"] is True  # the card has it
 
 
 async def test_screen_reads_energy_and_the_car(hass, fakes):  # BR-SCR-15
@@ -446,12 +456,13 @@ async def test_screen_reads_energy_and_the_car(hass, fakes):  # BR-SCR-15
     assert energy == {"use_kw": 0.209, "solar_kw": 3.6, "battery_pct": None, "car_plugged": True,
                       "car_charging": False, "car_kw": None}
     before = hass.states.get("sensor.clayr_screen").state
-    hass.states.async_set("sensor.use", "1500", {"unit_of_measurement": "W"})  # power alone: no new picture
+    hass.states.async_set("sensor.use", "1500", {"unit_of_measurement": "W"})
     hass.states.async_set("binary_sensor.charging", "on", {})
     await hass.async_block_till_done()
     from pytest_homeassistant_custom_component.common import async_fire_time_changed
 
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=2))
     await hass.async_block_till_done()
-    assert hass.states.get("sensor.clayr_screen").state != before
+    assert hass.states.get("sensor.clayr_screen").state == before  # energy isn't on the screen
+    assert entry.runtime_data.now()["energy"]["car_charging"] is True
 

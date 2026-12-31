@@ -76,14 +76,15 @@ class ScreenView(HomeAssistantView):
         try:
             offset = int(request.query.get("day", "0"))
             battery = request.query.get("battery")
-            battery_pct = None if battery in (None, "") else max(0, min(100, round(float(battery))))
+            if battery not in (None, ""):
+                float(battery)  # BR-SCR-07: checked, as the screen sends it, but not drawn
         except ValueError:
             return web.Response(status=400, text="day must be 0 to 6, battery 0 to 100")
         if not 0 <= offset <= MAX_DAY:
             return web.Response(status=400, text="day must be 0 to 6")
         now = dt_util.now()
         data = await screen_data(planner, offset)
-        image = await hass.async_add_executor_job(_png, data, now, battery_pct)
+        image = await hass.async_add_executor_job(_png, data, now)
         return web.Response(body=image, content_type="image/png", headers={"Cache-Control": "no-store"})
 
 
@@ -94,29 +95,26 @@ async def screen_data(planner, offset: int = 0) -> dict[str, Any]:
     return {"day": week[offset], "week": week, "reminders": planner.reminders(), "now": planner.now()}
 
 
+def _shown(day: dict[str, Any]) -> dict[str, Any]:
+    """BR-SCR-08: only what the picture draws of a day: no jobs, to-dos or counts."""
+    return {key: day.get(key) for key in ("date", "today", "weather", "hourly", "events")}
+
+
 def screen_data_now(planner) -> dict[str, Any]:
-    """The same for today, from what's in memory (for sensor.clayr_screen)."""
-    week = planner.days(None, MAX_DAY + 1)
+    """What today's picture shows, from what's in memory (for sensor.clayr_screen)."""
+    week = [_shown(d) for d in planner.days(None, MAX_DAY + 1)]
     now = planner.now()
     # Temperatures to the whole degree, so a small change doesn't redraw the screen.
     rounded = {
         "outside": None if now["outside"] is None else round(now["outside"]),
         "inside": None if now["inside"] is None else round(now["inside"]),
-        "air_con": None if now["air_con"] is None else {
-            **now["air_con"],
-            "zones": [{**z, "temperature": None} for z in now["air_con"]["zones"]],
-        },
-        # BR-SCR-15: power changes every few seconds, so only the car and the battery (to 10%)
-        # count; the power figures show whenever the picture is drawn.
-        "car": (now["energy"]["car_plugged"], now["energy"]["car_charging"]),
-        "battery": None if now["energy"]["battery_pct"] is None else round(now["energy"]["battery_pct"], -1),
     }
     return {"day": week[0], "week": week, "reminders": planner.reminders(), "now": rounded}
 
 
-def _png(data: dict[str, Any], now, battery: int | None) -> bytes:
+def _png(data: dict[str, Any], now) -> bytes:
     return render.png(render.render_day(data["day"], now=now, week=data["week"],
-                                        reminders=data["reminders"], now_info=data.get("now"), battery=battery))
+                                        reminders=data["reminders"], now_info=data.get("now")))
 
 
 def async_setup_screen(hass: HomeAssistant) -> None:

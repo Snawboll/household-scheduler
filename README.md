@@ -40,7 +40,9 @@ loaded with the frontend instead.
 ## E-paper screen
 
 Clayr also draws today (or a day ahead) as an 800x480 black-and-white picture for a 7.5"
-e-paper screen such as the Seeed reTerminal E1001. Configure shows the picture's address,
+e-paper screen such as the Seeed reTerminal E1001: the week along the top, the day's and the
+coming days' events and any reminders on the left, and the weather with the day's temperatures
+on the right. Jobs stay on the card. Configure shows the picture's address,
 which has its own random key and works only on your local network; add `?day=1` to
 `?day=6` for days ahead. `esphome/clayr-screen.yaml` is a ready ESPHome config for the
 reTerminal: put the address in your ESPHome secrets as `clayr_screen_url`,
@@ -50,9 +52,10 @@ between updates (every 30 minutes from 6am to 10pm) and any button wakes it; cre
 `input_boolean.dark_mirror_stay_awake` in Home Assistant and turn it on to keep it awake, for
 USB power or an update over Wi-Fi.
 
-On today the picture can also show the temperature now, energy (power used, solar, the home
-battery and a car charger) and a ducted air conditioner with zones. Pick the entities in
-Configure; the air con is a small YAML layout, for example:
+On today the card can also show the temperature now, energy (power used, solar, the home
+battery and a car charger) and a ducted air conditioner with zones; the screen shows the
+temperature now on its graph. Pick the entities in Configure; the air con is a small YAML
+layout, for example:
 
 ```yaml
 mode: input_select.ac_mode           # Heating / Cooling / Off
@@ -68,6 +71,9 @@ zones:
     thermostat: input_boolean.lounge_thermostat
     wants: input_boolean.lounge_wants_ac
 ```
+
+The screen's text is [Inter](https://github.com/rsms/inter), shipped in `fonts/` under the SIL Open
+Font Licence 1.1.
 
 ## Also
 
