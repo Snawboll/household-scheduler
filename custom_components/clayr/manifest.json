@@ -23,5 +23,5 @@
   "issue_tracker": "https://github.com/Snawboll/household-scheduler/issues",
   "requirements": ["Pillow>=10.1.0"],
   "single_config_entry": true,
-  "version": "0.7.0"
+  "version": "0.8.0"
 }

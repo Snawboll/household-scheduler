@@ -427,10 +427,12 @@ def build_days(
     return days
 
 
-def reminders(jobs: list[dict[str, Any]], today: date) -> list[dict[str, Any]]:
+def reminders(jobs: list[dict[str, Any]], today: date, names: dict[str, str] | None = None) -> list[dict[str, Any]]:
     """BR-SCR-11: jobs whose remind-ahead time has come and that aren't done yet, soonest due
     first. A job is in its reminder window from `lead_days` before its due date until it's
-    done (Done moves a repeating job's due date on, which ends the window)."""
+    done (Done moves a repeating job's due date on, which ends the window). `who` is the
+    name of its next-time person or owner, from `names`."""
+    names = names or {}
     out = []
     for job in jobs:
         lead, due = job.get("lead_days"), job["next_due"]
@@ -443,6 +445,7 @@ def reminders(jobs: list[dict[str, Any]], today: date) -> list[dict[str, Any]]:
             "id": job["id"],
             "name": job["name"],
             "person": job["person"],
+            "who": names.get(job["person"]) if job["person"] else None,
             "next_due": due.isoformat(),
             "days": days,
             "overdue": job["overdue"] or days < 0,

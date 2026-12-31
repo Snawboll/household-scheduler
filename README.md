@@ -40,9 +40,10 @@ loaded with the frontend instead.
 ## E-paper screen
 
 Clayr also draws today (or a day ahead) as an 800x480 black-and-white picture for a 7.5"
-e-paper screen such as the Seeed reTerminal E1001: the week along the top, the day's and the
-coming days' events and any reminders on the left, and the weather with the day's temperatures
-on the right. Jobs stay on the card. Configure shows the picture's address,
+e-paper screen such as the Seeed reTerminal E1001: the week along the top, the day's weather and
+temperatures on the left (with a short black bar when rain, storms or a cool change are coming),
+and the day's and the coming days' events with the next reminders on the right. Jobs stay on the
+card. Configure shows the picture's address,
 which has its own random key and works only on your local network; add `?day=1` to
 `?day=6` for days ahead. `esphome/clayr-screen.yaml` is a ready ESPHome config for the
 reTerminal: put the address in your ESPHome secrets as `clayr_screen_url`,

@@ -213,7 +213,8 @@ class Planner:
     def reminders(self) -> list[dict[str, Any]]:
         """BR-SCR-11: jobs whose remind-ahead time has come and that aren't done, soonest first."""
         return model.reminders(
-            sources.read_jobs(self.hass, sources.jobs_entities(self.hass)), dt_util.now().date()
+            sources.read_jobs(self.hass, sources.jobs_entities(self.hass)), dt_util.now().date(),
+            sources.person_names(self.hass),
         )
 
     @callback
