@@ -173,6 +173,11 @@ def test_esphome_config_pages_days_and_follows_the_screen_sensor():  # BR-SCR-10
     assert "deep_sleep.enter" in text and "esp32_ext1_wakeup" in text and "mode: ANY_LOW" in text
     assert "input_boolean.dark_mirror_stay_awake" in text and "output.turn_off: battery_enable" in text
     assert 'update_minutes: "30"' in text and 'day_start: "6"' in text and 'day_end: "22"' in text
+    # a beep on presses, the days either side kept ready, and the charge-me screen when low
+    assert "rtttl.play" in text and 'beeps: "true"' in text
+    assert "keep_neighbours" in text and text.count("platform: online_image") == 7
+    assert 'low_battery: "10"' in text and 'battery_ok: "20"' in text and '"Charge me"' in text
+    assert "action: test_charge_screen" in text
 
 
 def test_reminders_under_the_events(monkeypatch):  # BR-SCR-11
