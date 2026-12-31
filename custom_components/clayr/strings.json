@@ -71,20 +71,6 @@
           "description": "How many days to return, 1 to 7. Default 1."
         }
       }
-    },
-    "screen_done": {
-      "name": "Screen: mark the highlighted job done",
-      "description": "For the e-paper screen's green button: marks the job the screen highlights done (or its current stage) through Household Management, if the screen's picture is still current.",
-      "fields": {
-        "select": {
-          "name": "Highlighted job",
-          "description": "Its place on today's picture, from 0."
-        },
-        "shown": {
-          "name": "Picture code",
-          "description": "The code sensor.clayr_screen had when the screen fetched its picture."
-        }
-      }
     }
   }
 }

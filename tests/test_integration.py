@@ -341,7 +341,7 @@ async def test_jobs_are_found_by_their_integration(hass, fakes):  # BR-JOB-01
 # ------------------------------------------------------------ BR-SCR in HA
 
 
-async def test_screen_picture_is_served_with_its_key(hass, fakes, hass_client_no_auth):  # BR-SCR-06 BR-SCR-07 BR-SCR-09
+async def test_screen_picture_is_served_with_its_key(hass, fakes, hass_client_no_auth):  # BR-SCR-06 BR-SCR-07
     from unittest.mock import patch
 
     from homeassistant.setup import async_setup_component
@@ -355,7 +355,7 @@ async def test_screen_picture_is_served_with_its_key(hass, fakes, hass_client_no
     assert resp.status == 200
     assert resp.content_type == "image/png"
     assert (await resp.read())[:8] == b"\x89PNG\r\n\x1a\n"
-    assert (await client.get(f"/api/clayr/screen/{key}.png?day=6&battery=55&select=0")).status == 200
+    assert (await client.get(f"/api/clayr/screen/{key}.png?day=6&battery=55")).status == 200
     assert (await client.get(f"/api/clayr/screen/{key}.png?day=7")).status == 400
     assert (await client.get(f"/api/clayr/screen/{key}.png?day=x")).status == 400
     assert (await client.get("/api/clayr/screen/wrong.png")).status == 404
@@ -455,29 +455,3 @@ async def test_screen_reads_energy_and_the_car(hass, fakes):  # BR-SCR-15
     await hass.async_block_till_done()
     assert hass.states.get("sensor.clayr_screen").state != before
 
-
-async def test_screen_done_marks_the_highlighted_job_done(hass, fakes):  # BR-SCR-17 BR-SCR-09 BR-READ-01
-    calls = []
-
-    async def _record(call):
-        calls.append((call.service, dict(call.data)))
-
-    for service in ("complete_job", "complete_stage"):
-        hass.services.async_register("household_management", service, _record)
-    await _setup(hass)
-    screen = hass.states.get("sensor.clayr_screen")
-    assert screen.attributes["jobs"] == 1  # Alex's Mop; Anyone's jobs aren't on the screen
-    code = screen.state
-    with pytest.raises(ServiceValidationError):
-        await hass.services.async_call(DOMAIN, "screen_done", {"select": 0, "shown": "stale"}, blocking=True)
-    with pytest.raises(ServiceValidationError):
-        await hass.services.async_call(DOMAIN, "screen_done", {"select": 5, "shown": code}, blocking=True)
-    assert calls == []
-    await hass.services.async_call(DOMAIN, "screen_done", {"select": 0, "shown": code}, blocking=True)
-    assert calls == [("complete_job", {"job": "mop"})]
-    # A staged job ticks its current stage, as the card's tick does.
-    _jobs_sensor(hass, "mop", "job", "in_progress", _job_attrs(
-        "Mop", owner="person.alex", stage_name="Rinse", stage_number=1, stage_count=2))
-    await hass.async_block_till_done()
-    await hass.services.async_call(DOMAIN, "screen_done", {"select": "0"}, blocking=True)
-    assert calls[-1] == ("complete_stage", {"job": "mop"})

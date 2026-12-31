@@ -12,17 +12,3 @@ get_day:
           min: 1
           max: 7
           mode: box
-screen_done:
-  fields:
-    select:
-      required: true
-      example: "0"
-      selector:
-        number:
-          min: 0
-          max: 99
-          mode: box
-    shown:
-      example: "4c0a9b7ad1a4"
-      selector:
-        text:

@@ -229,23 +229,9 @@ def render_day(
     now_info: dict[str, Any] | None = None,
     title: str = "Clayr",
     battery: int | None = None,
-    select: int | None = None,
 ) -> Image.Image:
     """The day as an 800x480 black-and-white image (BR-SCR-01)."""
-    return _draw(day, now, week or [], reminders, now_info or {}, title, battery, select)[0]
-
-
-def shown_jobs(
-    day: dict[str, Any],
-    *,
-    now: datetime,
-    week: list[dict[str, Any]] | None = None,
-    reminders: list[dict[str, Any]] | None = None,
-    now_info: dict[str, Any] | None = None,
-) -> list[dict[str, Any]]:
-    """BR-SCR-09: the jobs the picture shows, in the order the highlight moves through them.
-    Give it what the picture was drawn from, since the other sections decide how many fit."""
-    return _draw(day, now, week or [], reminders, now_info or {}, "Clayr", None, None)[1]
+    return _draw(day, now, week or [], reminders, now_info or {}, title, battery)
 
 
 def _short_date(day: date) -> str:
@@ -422,24 +408,18 @@ def air_con_lines(ac: dict[str, Any]) -> tuple[str, list[tuple[dict[str, Any], s
     return status, zones, flags
 
 
-def _draw(day, now, week, reminders, now_info, title, battery, select):
+def _draw(day, now, week, reminders, now_info, title, battery):
     img = Image.new("L", (WIDTH, HEIGHT), WHITE)
     draw = ImageDraw.Draw(img)
     draw.fontmode = "1"  # no anti-aliasing: the screen has no greys
     mid24, body, small = _font(24), _font(16), _font(13)
     today = now.date()
     the_day = date.fromisoformat(day["date"])
-    shown: list[dict[str, Any]] = []
     people = screen_sections(day)
 
     def job_row(job, x, y, width, font, height) -> None:
-        """One job, highlighted (white on black) when it's the selected one (BR-SCR-09)."""
-        selected = select is not None and len(shown) == select
-        shown.append(job)
+        """One job: its mark, then its name."""
         fill = BLACK
-        if selected:
-            draw.rectangle((x - 3, y, x + width, y + height - 1), fill=BLACK)
-            fill = WHITE
         _bullet(draw, x, y + (height - 17) // 2, job, fill)
         draw.text((x + 15, y + (1 if font is body else 2)), _fit(draw, _job_label(job), font, width - 17),
                   font=font, fill=fill)
@@ -642,7 +622,7 @@ def _draw(day, now, week, reminders, now_info, title, battery, select):
     if battery is not None:
         text = f"battery {battery}%"
         draw.text((x - draw.textlength(text, font=small), HEIGHT - _FOOTER_H + 5), text, font=small, fill=DARK)
-    return _black_and_white(img), shown
+    return _black_and_white(img)
 
 
 def _black_and_white(img: Image.Image) -> Image.Image:

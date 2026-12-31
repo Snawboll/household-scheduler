@@ -13,7 +13,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from . import model
 from .const import DOMAIN
 from .helpers import add_listener
-from .screen import fingerprint, screen_data_now, screen_jobs
+from .screen import fingerprint, screen_data_now
 
 
 async def async_setup_entry(hass, entry, async_add_entities: AddConfigEntryEntitiesCallback) -> None:
@@ -76,19 +76,11 @@ class ScreenSensor(TodaySensor):
         super().__init__(entry)
         self._attr_unique_id = f"{entry.entry_id}_screen"
         self._code: str | None = None
-        self._jobs = 0
 
     def _refresh(self) -> None:
-        planner = self._entry.runtime_data
-        data = screen_data_now(planner)
-        self._code = fingerprint(data)
-        # BR-SCR-09: how many jobs today's picture shows, so the screen's highlight can wrap.
-        self._jobs = len(screen_jobs(planner, {**data, "now": planner.now()}))
+        self._code = fingerprint(screen_data_now(self._entry.runtime_data))
 
     @property
     def native_value(self) -> str | None:
         return self._code
 
-    @property
-    def extra_state_attributes(self) -> dict[str, Any]:
-        return {"jobs": self._jobs}

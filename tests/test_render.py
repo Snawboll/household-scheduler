@@ -104,16 +104,6 @@ def test_jobs_show_by_person_and_overflow_says_how_many_more(monkeypatch):  # BR
     assert any(t.startswith("+") and t.endswith("more") for t in texts)
 
 
-def test_highlight_and_the_jobs_it_moves_through():  # BR-SCR-09
-    day = _two_people_day()
-    order = [j["name"] for j in render.shown_jobs(day, now=NOW)]
-    assert order == ["Bins", "Dust", "Mop", "Water plants", "Shopping"]
-    plain = render.render_day(day, now=NOW)
-    lit = render.render_day(day, now=NOW, select=1)
-    assert plain.tobytes() != lit.tobytes()
-    assert render.render_day(day, now=NOW, select=99).tobytes() == plain.tobytes()
-
-
 def test_events_todos_and_titles(monkeypatch):  # BR-SCR-05
     drawn = []
     real = render.ImageDraw.ImageDraw.text

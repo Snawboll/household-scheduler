@@ -54,7 +54,7 @@ def fingerprint(data: dict[str, Any]) -> str:
 
 
 class ScreenView(HomeAssistantView):
-    """GET /api/clayr/screen/<key>.png?day=0..6&battery=0..100&select=N"""
+    """GET /api/clayr/screen/<key>.png?day=0..6&battery=0..100"""
 
     url = "/api/clayr/screen/{key}.png"
     name = "api:clayr:screen"
@@ -77,15 +77,13 @@ class ScreenView(HomeAssistantView):
             offset = int(request.query.get("day", "0"))
             battery = request.query.get("battery")
             battery_pct = None if battery in (None, "") else max(0, min(100, round(float(battery))))
-            sel = request.query.get("select")
-            select = None if sel in (None, "") else int(sel)
         except ValueError:
-            return web.Response(status=400, text="day must be 0 to 6, battery 0 to 100, select a number")
+            return web.Response(status=400, text="day must be 0 to 6, battery 0 to 100")
         if not 0 <= offset <= MAX_DAY:
             return web.Response(status=400, text="day must be 0 to 6")
         now = dt_util.now()
         data = await screen_data(planner, offset)
-        image = await hass.async_add_executor_job(_png, data, now, battery_pct, select)
+        image = await hass.async_add_executor_job(_png, data, now, battery_pct)
         return web.Response(body=image, content_type="image/png", headers={"Cache-Control": "no-store"})
 
 
@@ -116,16 +114,11 @@ def screen_data_now(planner) -> dict[str, Any]:
     return {"day": week[0], "week": week, "reminders": planner.reminders(), "now": rounded}
 
 
-def _png(data: dict[str, Any], now, battery: int | None, select: int | None) -> bytes:
+def _png(data: dict[str, Any], now, battery: int | None) -> bytes:
     return render.png(render.render_day(data["day"], now=now, week=data["week"],
-                                        reminders=data["reminders"], now_info=data.get("now"), battery=battery, select=select))
+                                        reminders=data["reminders"], now_info=data.get("now"), battery=battery))
 
 
 def async_setup_screen(hass: HomeAssistant) -> None:
     hass.http.register_view(ScreenView())
 
-
-def screen_jobs(planner, data: dict[str, Any]) -> list[dict[str, Any]]:
-    """BR-SCR-09: today's picture's jobs, in highlight order."""
-    return render.shown_jobs(data["day"], now=dt_util.now(), week=data["week"], reminders=data["reminders"],
-                             now_info=data["now"])
