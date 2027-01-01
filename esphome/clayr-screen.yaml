@@ -80,13 +80,13 @@ esphome:
                     lambda: "return !id(held)(id(wake_pin)) || millis() >= ${long_press};"
                   timeout: 2s
               - lambda: |-
-                  bool held = id(held)(id(wake_pin));
-                  if (id(wake_pin) == 4) id(day_offset) = held ? 6 : 1;
+                  bool long_hold = id(held)(id(wake_pin));
+                  if (id(wake_pin) == 4) id(day_offset) = long_hold ? 6 : 1;
                   if (id(wake_pin) == 3) {
-                    if (held) id(dark) = !id(dark);
+                    if (long_hold) id(dark) = !id(dark);
                     else id(view_power) = true;
                   }
-                  if (held) id(beep)->execute();
+                  if (long_hold) id(beep)->execute();
               - script.execute: live_when_released
               - wait_until:
                   condition:
