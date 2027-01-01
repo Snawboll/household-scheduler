@@ -45,10 +45,12 @@ temperatures on the left (with a short black bar when rain, storms or a cool cha
 and the day's and the coming days' events with the next reminders on the right. Jobs stay on the
 card. Configure shows the picture's address,
 which has its own random key and works only on your local network; add `?day=1` to
-`?day=6` for days ahead. `esphome/clayr-screen.yaml` is a ready ESPHome config for the
-reTerminal: put the address in your ESPHome secrets as `clayr_screen_url`,
-flash it, and add the device to Home Assistant. Its white buttons show the previous and next
-day, and the green one switches between a white and a black background. On battery it sleeps
+`?day=6` for days ahead, or `?view=power` for the house's electricity now. `esphome/clayr-screen.yaml`
+is a ready ESPHome config for the reTerminal: put the address in your ESPHome secrets as
+`clayr_screen_url`, flash it, and add the device to Home Assistant. Its white buttons show the
+previous and next day, or held, the first and last day of the week. The green one shows the
+electricity (until the next :00 or :30, or another press), or held, switches between a white and
+a black background. On battery it sleeps
 between updates (every 30 minutes from 6am to 10pm) and any button wakes it; create
 `input_boolean.dark_mirror_stay_awake` in Home Assistant and turn it on to keep it awake, for
 USB power or an update over Wi-Fi.

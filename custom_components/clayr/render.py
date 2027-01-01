@@ -590,6 +590,37 @@ def render_day(
     return img.point(lambda v: BLACK if v < 128 else WHITE)
 
 
+# ---------------------------------------------------------------- the electricity screen (BR-SCR-21)
+def _kw(value: float | None) -> str:
+    return "–" if value is None else f"{value:.1f} kW"
+
+
+def render_power(energy: dict[str, Any], *, now: datetime) -> Image.Image:
+    """BR-SCR-21: the house's electricity now, for the green button. A plain placeholder
+    until its layout is settled: everything it draws is in this one function."""
+    img = Image.new("L", (WIDTH, HEIGHT), WHITE)
+    draw = ImageDraw.Draw(img)
+    draw.fontmode = "1"
+    title, note, name_f, value_f = _font(40, "bold"), _font(22), _font(28), _font(28, "bold")
+    _text(draw, LEFT, WEEKDAY_BASE, "House electricity", title)
+    _text(draw, LEFT, DATE_BASE, f"At {_clock(now)}", note)
+    if energy.get("car_charging"):
+        car = f"Charging, {_kw(energy.get('car_kw'))}" if energy.get("car_kw") is not None else "Charging"
+    elif energy.get("car_plugged") is None:
+        car = "–"
+    else:
+        car = "Plugged in" if energy["car_plugged"] else "Not plugged in"
+    battery = energy.get("battery_pct")
+    rows = [("Using", _kw(energy.get("use_kw"))), ("Solar", _kw(energy.get("solar_kw"))),
+            ("Home battery", "–" if battery is None else f"{round(battery)}%"), ("Car", car)]
+    y = FIRST_EVENT_BASE + 20
+    for name, value in rows:
+        _text(draw, LEFT, y, name, name_f)
+        _text(draw, LEFT + 260, y, value, value_f)
+        y += 56
+    return img.point(lambda v: BLACK if v < 128 else WHITE)
+
+
 def png(img: Image.Image) -> bytes:
     out = io.BytesIO()
     img.save(out, format="PNG", optimize=True)

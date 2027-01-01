@@ -54,7 +54,7 @@ def fingerprint(data: dict[str, Any]) -> str:
 
 
 class ScreenView(HomeAssistantView):
-    """GET /api/clayr/screen/<key>.png?day=0..6&battery=0..100"""
+    """GET /api/clayr/screen/<key>.png?day=0..6&battery=0..100, or ?view=power"""
 
     url = "/api/clayr/screen/{key}.png"
     name = "api:clayr:screen"
@@ -73,6 +73,13 @@ class ScreenView(HomeAssistantView):
             local = False
         if is_cloud_connection(hass) or not local:
             return web.Response(status=403)
+        now = dt_util.now()
+        view = request.query.get("view", "day")
+        if view == "power":  # BR-SCR-21: the electricity screen
+            image = await hass.async_add_executor_job(_power_png, planner.now().get("energy") or {}, now)
+            return web.Response(body=image, content_type="image/png", headers={"Cache-Control": "no-store"})
+        if view != "day":
+            return web.Response(status=400, text="view must be day or power")
         try:
             offset = int(request.query.get("day", "0"))
             battery = request.query.get("battery")
@@ -82,7 +89,6 @@ class ScreenView(HomeAssistantView):
             return web.Response(status=400, text="day must be 0 to 6, battery 0 to 100")
         if not 0 <= offset <= MAX_DAY:
             return web.Response(status=400, text="day must be 0 to 6")
-        now = dt_util.now()
         data = await screen_data(planner, offset)
         image = await hass.async_add_executor_job(_png, data, now)
         return web.Response(body=image, content_type="image/png", headers={"Cache-Control": "no-store"})
@@ -115,6 +121,10 @@ def screen_data_now(planner) -> dict[str, Any]:
 def _png(data: dict[str, Any], now) -> bytes:
     return render.png(render.render_day(data["day"], now=now, week=data["week"],
                                         reminders=data["reminders"], now_info=data.get("now")))
+
+
+def _power_png(energy: dict[str, Any], now) -> bytes:
+    return render.png(render.render_power(energy, now=now))
 
 
 def async_setup_screen(hass: HomeAssistant) -> None:

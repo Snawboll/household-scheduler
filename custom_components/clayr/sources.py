@@ -9,6 +9,7 @@ long as their entities stay the same.
 from __future__ import annotations
 
 from datetime import date, datetime, time, timedelta, tzinfo
+from functools import partial
 import logging
 import re
 from typing import Any
@@ -178,13 +179,17 @@ async def read_past_hours(hass: HomeAssistant, weather: str | None, tz: tzinfo) 
     now = datetime.now(tz)
     start = datetime.combine(now.date(), time.min, tz)
     try:
+        # Every recorded row, not only state changes: the temperature is an attribute, and the
+        # state ("sunny") can stay the same all day while the temperature moves.
         found = await get_instance(hass).async_add_executor_job(
-            history.state_changes_during_period, hass, start, now, weather
+            partial(history.get_significant_states, hass, start, now, [weather],
+                    include_start_time_state=True, significant_changes_only=False)
         )
     except Exception as err:  # history is a nice-to-have; never fatal (BR-READ-03)
         _LOGGER.warning("Clayr couldn't read today's weather history for %s: %s", weather, err)
         return []
-    readings = [(st.last_updated.astimezone(tz), st.attributes.get("temperature")) for st in found.get(weather, [])]
+    readings = [(st.last_updated.astimezone(tz), st.attributes.get("temperature"))
+                for st in found.get(weather, []) if hasattr(st, "attributes")]
     return model.past_hours(readings, start, now)
 
 

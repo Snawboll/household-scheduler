@@ -360,8 +360,14 @@ async def test_screen_picture_is_served_with_its_key(hass, fakes, hass_client_no
     assert (await client.get(f"/api/clayr/screen/{key}.png?day=x")).status == 400
     assert (await client.get(f"/api/clayr/screen/{key}.png?battery=x")).status == 400
     assert (await client.get("/api/clayr/screen/wrong.png")).status == 404
+    # BR-SCR-21: the electricity screen at the same address, with the same key and limits.
+    power = await client.get(f"/api/clayr/screen/{key}.png?view=power")
+    assert power.status == 200 and (await power.read())[:8] == b"\x89PNG\r\n\x1a\n"
+    assert (await client.get(f"/api/clayr/screen/{key}.png?view=other")).status == 400
+    assert (await client.get("/api/clayr/screen/wrong.png?view=power")).status == 404
     with patch("custom_components.clayr.screen.is_local", return_value=False):
         assert (await client.get(f"/api/clayr/screen/{key}.png")).status == 403
+        assert (await client.get(f"/api/clayr/screen/{key}.png?view=power")).status == 403
     with patch("custom_components.clayr.screen.is_cloud_connection", return_value=True):
         assert (await client.get(f"/api/clayr/screen/{key}.png")).status == 403
 

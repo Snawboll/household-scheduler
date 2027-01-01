@@ -218,7 +218,7 @@ def test_ended_event_is_struck_through():  # BR-SCR-05
     assert ended.crop(row).tobytes() != ahead.crop(row).tobytes()
 
 
-def test_esphome_config_pages_days_and_follows_the_screen_sensor():  # BR-SCR-10 BR-SCR-18
+def test_esphome_config_pages_days_and_follows_the_screen_sensor():  # BR-SCR-10 BR-SCR-18 BR-SCR-21
     from pathlib import Path
 
     text = (Path(__file__).parent.parent / "esphome" / "clayr-screen.yaml").read_text()
@@ -238,9 +238,16 @@ def test_esphome_config_pages_days_and_follows_the_screen_sensor():  # BR-SCR-10
     assert 'update_minutes: "30"' in text and 'day_start: "6"' in text and 'day_end: "22"' in text
     # a beep on presses, the days either side kept ready, and the charge-me screen when low
     assert "rtttl.play" in text and 'beeps: "true"' in text
-    assert "keep_neighbours" in text and text.count("platform: online_image") == 7
+    assert "keep_neighbours" in text and text.count("platform: online_image") == 8  # 7 days + electricity
     assert 'low_battery: "10"' in text and 'battery_ok: "20"' in text and '"Charge me"' in text
     assert "action: test_charge_screen" in text
+    # short and held presses: held white buttons jump to the ends of the week, green short shows
+    # the electricity screen and held switches the colours
+    assert 'long_press: "700"' in text and "on_release:" in text and "hold_check" in text
+    assert "int step = long_press ? 6 : 1;" in text
+    assert '"?view=power"' in text and "id: power_img" in text and "leave_power" in text
+    assert "millis() >= ${long_press}" in text  # a held press that wakes it
+    assert "if (id(power_on_panel)) return id(ms_to_half_hour)();" in text  # back by the next half hour
 
 
 def test_next_two_reminders_with_a_bell(monkeypatch):  # BR-SCR-11
@@ -395,3 +402,18 @@ def test_black_bar_drawn_and_graph_moves(monkeypatch):  # BR-SCR-20
     assert plain.getpixel((render.RIGHT + 5, render.BAR_TOP + render.BAR_H // 2)) == 255
     with_bar = render.now_label_box(_day(), NOW, 26, render.BAR_TOP + render.BAR_H + 14)
     assert with_bar is None or with_bar[1] >= render.BAR_TOP + render.BAR_H  # the graph starts under the bar
+
+
+def test_electricity_screen(monkeypatch):  # BR-SCR-21
+    drawn = _spy(monkeypatch)
+    img = render.render_power({"use_kw": 1.234, "solar_kw": 4.0, "battery_pct": 86.4, "car_plugged": True,
+                               "car_charging": True, "car_kw": 7.2}, now=NOW)
+    assert img.size == (800, 480) and set(img.tobytes()) <= {0, 255}
+    assert "House electricity" in drawn and "At 3:30pm" in drawn
+    assert "1.2 kW" in drawn and "4.0 kW" in drawn and "86%" in drawn and "Charging, 7.2 kW" in drawn
+    drawn.clear()
+    render.render_power({"car_plugged": False, "car_charging": False}, now=NOW)
+    assert "Not plugged in" in drawn and drawn.count("–") == 3  # nothing chosen: a dash each
+    drawn.clear()
+    render.render_power({}, now=NOW)
+    assert drawn.count("–") == 4
